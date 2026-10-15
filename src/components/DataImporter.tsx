@@ -14,7 +14,8 @@ import {
   Plus,
   RefreshCw,
   Trash2,
-  Files
+  Files,
+  UserPlus
 } from 'lucide-react';
 import { ColumnMapping, Contact, ImportStats } from '../types';
 import { parseCSVData } from '../utils/csvParser';
@@ -38,6 +39,7 @@ interface DataImporterProps {
   onImportModeChange: (mode: 'append' | 'replace') => void;
   totalContactsCount: number;
   onClearContacts: () => void;
+  onOpenAddContact?: () => void;
 }
 
 export const DataImporter: React.FC<DataImporterProps> = ({
@@ -51,6 +53,7 @@ export const DataImporter: React.FC<DataImporterProps> = ({
   onImportModeChange,
   totalContactsCount,
   onClearContacts,
+  onOpenAddContact,
 }) => {
   const [dragOver, setDragOver] = useState(false);
   const [sheetUrl, setSheetUrl] = useState('');
@@ -413,17 +416,30 @@ export const DataImporter: React.FC<DataImporterProps> = ({
             <Files className="w-4 h-4 text-emerald-600" />
             <span>Contactos acumulados: <strong className="text-slate-900 font-bold">{totalContactsCount}</strong></span>
           </div>
-          {totalContactsCount > 0 && (
-            <button
-              type="button"
-              onClick={onClearContacts}
-              className="inline-flex items-center gap-1 px-2.5 py-1 text-slate-500 hover:text-rose-600 hover:bg-rose-50 border border-slate-200 hover:border-rose-200 rounded-lg transition-colors font-medium text-[11px]"
-              title="Vaciar la lista para comenzar una nueva tanda"
-            >
-              <Trash2 className="w-3 h-3" />
-              <span>Vaciar lista</span>
-            </button>
-          )}
+          <div className="flex items-center gap-2">
+            {onOpenAddContact && (
+              <button
+                type="button"
+                onClick={onOpenAddContact}
+                className="inline-flex items-center gap-1 px-2.5 py-1 text-emerald-700 hover:text-emerald-850 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors font-semibold text-[11px] cursor-pointer"
+                title="Agregar manualmente un nuevo contacto sin archivo"
+              >
+                <UserPlus className="w-3.5 h-3.5" />
+                <span>+ Agregar Manual</span>
+              </button>
+            )}
+            {totalContactsCount > 0 && (
+              <button
+                type="button"
+                onClick={onClearContacts}
+                className="inline-flex items-center gap-1 px-2.5 py-1 text-slate-500 hover:text-rose-600 hover:bg-rose-50 border border-slate-200 hover:border-rose-200 rounded-lg transition-colors font-medium text-[11px] cursor-pointer"
+                title="Vaciar la lista para comenzar una nueva tanda"
+              >
+                <Trash2 className="w-3 h-3" />
+                <span>Vaciar lista</span>
+              </button>
+            )}
+          </div>
         </div>
       </div>
 

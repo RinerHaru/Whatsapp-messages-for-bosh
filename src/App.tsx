@@ -4,6 +4,7 @@ import { DataImporter } from './components/DataImporter';
 import { TemplateEditor } from './components/TemplateEditor';
 import { ContactsTable } from './components/ContactsTable';
 import { StandaloneExportModal } from './components/StandaloneExportModal';
+import { AddContactModal } from './components/AddContactModal';
 import { Contact, ColumnMapping, TemplateConfig, ImportStats } from './types';
 import { getSampleContacts, SAMPLE_CSV_CONTENT } from './data/sampleContacts';
 import { DEFAULT_TEMPLATE } from './utils/messageFormatter';
@@ -15,6 +16,9 @@ export default function App() {
   const [contacts, setContacts] = useState<Contact[]>(() => {
     return getSampleContacts();
   });
+
+  // Modal para agregar contacto manual
+  const [isAddContactOpen, setIsAddContactOpen] = useState(false);
 
   // Indica si la lista actual contiene únicamente los datos de muestra iniciales
   const [isSampleData, setIsSampleData] = useState<boolean>(true);
@@ -222,6 +226,45 @@ export default function App() {
     setContacts((prev) => prev.filter((c) => c.id !== contactId));
   };
 
+  // Eliminar múltiples contactos (bulk)
+  const handleBulkDeleteContacts = (contactIds: string[]) => {
+    const idSet = new Set(contactIds);
+    setContacts((prev) => prev.filter((c) => !idSet.has(c.id)));
+  };
+
+  // Cambiar estado masivo (bulk)
+  const handleBulkUpdateStatus = (contactIds: string[], newStatus: 'Pendiente' | 'Enviado') => {
+    const idSet = new Set(contactIds);
+    const nowStr = `Enviado ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+    setContacts((prev) =>
+      prev.map((c) => {
+        if (idSet.has(c.id)) {
+          return {
+            ...c,
+            estado: newStatus,
+            enviadoAt: newStatus === 'Enviado' ? (c.enviadoAt || nowStr) : undefined,
+          };
+        }
+        return c;
+      })
+    );
+  };
+
+  // Agregar contacto manualmente
+  const handleAddContact = (newContact: Contact) => {
+    if (isSampleData && contacts.length <= 8) {
+      setContacts([newContact]);
+      setIsSampleData(false);
+    } else {
+      setContacts((prev) => [newContact, ...prev]);
+      setIsSampleData(false);
+    }
+    if (newContact.datosExtra) {
+      setHeaders((prev) => Array.from(new Set([...prev, ...Object.keys(newContact.datosExtra!)])));
+    }
+    setSelectedContactId(newContact.id);
+  };
+
   // Cargar datos de muestra
   const handleLoadSample = () => {
     const samples = getSampleContacts();
@@ -281,6 +324,7 @@ export default function App() {
           onImportModeChange={setImportMode}
           totalContactsCount={contacts.length}
           onClearContacts={handleClear}
+          onOpenAddContact={() => setIsAddContactOpen(true)}
         />
 
         {/* Paso 2: Editor de Mensaje y Vista Previa */}
@@ -298,10 +342,13 @@ export default function App() {
           templateConfig={templateConfig}
           onCountryCodeChange={handleCountryCodeChange}
           onUpdateStatus={handleUpdateStatus}
+          onBulkUpdateStatus={handleBulkUpdateStatus}
           onDeleteContact={handleDeleteContact}
+          onBulkDeleteContacts={handleBulkDeleteContacts}
           onSelectContactForPreview={(c) => setSelectedContactId(c.id)}
           selectedContactId={selectedContactId}
           onClearContacts={handleClear}
+          onAddContact={handleAddContact}
         />
 
       </main>
@@ -310,6 +357,13 @@ export default function App() {
       <StandaloneExportModal
         isOpen={isExportOpen}
         onClose={() => setIsExportOpen(false)}
+      />
+
+      <AddContactModal
+        isOpen={isAddContactOpen}
+        onClose={() => setIsAddContactOpen(false)}
+        onAddContact={handleAddContact}
+        defaultCountryCode={templateConfig.defaultCountryCode}
       />
     </div>
   );

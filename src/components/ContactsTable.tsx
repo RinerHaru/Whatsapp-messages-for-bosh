@@ -15,21 +15,28 @@ import {
   MessageCircle,
   Globe,
   Building2,
-  Building
+  Building,
+  UserPlus,
+  CheckSquare,
+  Square
 } from 'lucide-react';
 import { Contact, TemplateConfig } from '../types';
 import { formatMessage } from '../utils/messageFormatter';
 import { buildWhatsAppLink, SUPPORTED_COUNTRIES } from '../utils/phoneFormatter';
+import { AddContactModal } from './AddContactModal';
 
 interface ContactsTableProps {
   contacts: Contact[];
   templateConfig: TemplateConfig;
   onCountryCodeChange?: (newCode: string) => void;
   onUpdateStatus: (contactId: string, newStatus: 'Pendiente' | 'Enviado') => void;
+  onBulkUpdateStatus?: (contactIds: string[], newStatus: 'Pendiente' | 'Enviado') => void;
   onDeleteContact: (contactId: string) => void;
+  onBulkDeleteContacts?: (contactIds: string[]) => void;
   onSelectContactForPreview: (contact: Contact) => void;
   selectedContactId?: string;
   onClearContacts?: () => void;
+  onAddContact?: (contact: Contact) => void;
 }
 
 export const ContactsTable: React.FC<ContactsTableProps> = ({
@@ -37,14 +44,19 @@ export const ContactsTable: React.FC<ContactsTableProps> = ({
   templateConfig,
   onCountryCodeChange,
   onUpdateStatus,
+  onBulkUpdateStatus,
   onDeleteContact,
+  onBulkDeleteContacts,
   onSelectContactForPreview,
   selectedContactId,
   onClearContacts,
+  onAddContact,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'Pendiente' | 'Enviado' | 'invalid' | 'Juan Construye' | 'Bosch & Cia'>('all');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
   // Filtrado
   const filteredContacts = contacts.filter((c) => {
@@ -99,6 +111,52 @@ export const ContactsTable: React.FC<ContactsTableProps> = ({
     }
   };
 
+  // Manejo de Selección Múltiple
+  const toggleSelectAll = () => {
+    if (selectedIds.size === filteredContacts.length && filteredContacts.length > 0) {
+      setSelectedIds(new Set());
+    } else {
+      setSelectedIds(new Set(filteredContacts.map((c) => c.id)));
+    }
+  };
+
+  const toggleSelectOne = (id: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
+  };
+
+  const handleBulkSetStatus = (newStatus: 'Pendiente' | 'Enviado') => {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) return;
+    if (onBulkUpdateStatus) {
+      onBulkUpdateStatus(ids, newStatus);
+    } else {
+      ids.forEach((id) => onUpdateStatus(id, newStatus));
+    }
+    setSelectedIds(new Set());
+  };
+
+  const handleBulkDelete = () => {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) return;
+    if (window.confirm(`¿Seguro que deseas eliminar los ${ids.length} contactos seleccionados?`)) {
+      if (onBulkDeleteContacts) {
+        onBulkDeleteContacts(ids);
+      } else {
+        ids.forEach((id) => onDeleteContact(id));
+      }
+      setSelectedIds(new Set());
+    }
+  };
+
   return (
     <div className="bg-white rounded-2xl p-5 sm:p-6 border border-slate-200 shadow-xs space-y-4">
       {/* Barra de Herramientas de la Tabla */}
@@ -115,7 +173,7 @@ export const ContactsTable: React.FC<ContactsTableProps> = ({
           </p>
         </div>
 
-        {/* Búsqueda y Botón Acción Siguiente */}
+        {/* Búsqueda, Agregar Manual y Botones de Acción */}
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -128,14 +186,25 @@ export const ContactsTable: React.FC<ContactsTableProps> = ({
             />
           </div>
 
+          {/* Botón Agregar Contacto Manual */}
+          <button
+            onClick={() => setIsAddModalOpen(true)}
+            type="button"
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg text-white bg-emerald-600 hover:bg-emerald-700 shadow-xs transition-colors"
+            title="Añadir manualmente un nuevo contacto con nombre, empresa, remito y teléfono"
+          >
+            <UserPlus className="w-4 h-4" />
+            <span>Agregar Contacto</span>
+          </button>
+
           {nextPending && (
             <button
               onClick={handleSendNext}
               type="button"
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg text-white bg-emerald-600 hover:bg-emerald-700 shadow-xs transition-colors"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg text-white bg-slate-900 hover:bg-slate-800 shadow-xs transition-colors"
               title="Abre WhatsApp para el próximo cliente pendiente"
             >
-              <ArrowRightCircle className="w-4 h-4" />
+              <ArrowRightCircle className="w-4 h-4 text-emerald-400" />
               Enviar Siguiente ({nextPending.nombre.split(' ')[0]})
             </button>
           )}
@@ -245,29 +314,88 @@ export const ContactsTable: React.FC<ContactsTableProps> = ({
         )}
       </div>
 
+      {/* Barra de Acciones Masivas cuando hay contactos seleccionados */}
+      {selectedIds.size > 0 && (
+        <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3 flex flex-wrap items-center justify-between gap-3 text-xs animate-in fade-in duration-150 shadow-2xs">
+          <div className="flex items-center gap-2">
+            <span className="font-bold text-emerald-950">
+              {selectedIds.size} {selectedIds.size === 1 ? 'contacto seleccionado' : 'contactos seleccionados'}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => handleBulkSetStatus('Enviado')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-semibold shadow-2xs transition-colors cursor-pointer"
+              title="Cambiar estado a Enviado sin abrir WhatsApp"
+            >
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              <span>Marcar como Enviados ({selectedIds.size})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleBulkSetStatus('Pendiente')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-white rounded-lg font-semibold shadow-2xs transition-colors cursor-pointer"
+              title="Cambiar estado a Pendiente"
+            >
+              <Clock className="w-3.5 h-3.5" />
+              <span>Marcar como Pendientes ({selectedIds.size})</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleBulkDelete}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-rose-700 hover:bg-rose-100 border border-rose-200 rounded-lg font-medium transition-colors cursor-pointer"
+              title="Eliminar seleccionados"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Eliminar</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelectedIds(new Set())}
+              className="px-2 py-1.5 text-slate-500 hover:text-slate-800 text-xs font-medium cursor-pointer"
+            >
+              Deseleccionar
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Contenedor de la Tabla */}
       <div className="overflow-x-auto border border-slate-200 rounded-xl">
         <table className="w-full text-left text-xs text-slate-700">
           <thead className="bg-slate-50 text-[11px] text-slate-500 uppercase font-semibold border-b border-slate-200">
             <tr>
+              <th className="px-3 py-3 w-10 text-center">
+                <input
+                  type="checkbox"
+                  checked={selectedIds.size === filteredContacts.length && filteredContacts.length > 0}
+                  onChange={toggleSelectAll}
+                  className="rounded text-emerald-600 focus:ring-emerald-500 cursor-pointer w-4 h-4"
+                  title="Seleccionar o deseleccionar todos los mostrados"
+                />
+              </th>
               <th className="px-4 py-3">Cliente / Nombre</th>
               <th className="px-4 py-3">Teléfono / WhatsApp</th>
               <th className="px-4 py-3">Empresa / Remito / Detalle</th>
-              <th className="px-4 py-3 text-center">Estado</th>
+              <th className="px-4 py-3 text-center">
+                <span>Estado</span>
+                <span className="block text-[9px] font-normal text-slate-400 capitalize">Clic para alternar</span>
+              </th>
               <th className="px-4 py-3 text-right">Acción WhatsApp</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
             {filteredContacts.length === 0 ? (
               <tr>
-                <td colSpan={5} className="px-4 py-12 text-center text-slate-400">
+                <td colSpan={6} className="px-4 py-12 text-center text-slate-400">
                   {contacts.length === 0 ? (
                     <div className="space-y-2">
                       <p className="text-sm font-medium text-slate-600">
                         No hay clientes cargados en la lista
                       </p>
                       <p className="text-xs text-slate-400">
-                        Sube un archivo Excel (.xlsx) / CSV en el Paso 1 o pega un enlace de Excel o Google Sheets.
+                        Sube un archivo Excel (.xlsx) / CSV en el Paso 1 o presiona "Agregar Contacto" arriba.
                       </p>
                     </div>
                   ) : (
@@ -278,6 +406,7 @@ export const ContactsTable: React.FC<ContactsTableProps> = ({
             ) : (
               filteredContacts.map((contact) => {
                 const isSelected = contact.id === selectedContactId;
+                const isChecked = selectedIds.has(contact.id);
                 return (
                   <tr
                     key={contact.id}
@@ -290,6 +419,15 @@ export const ContactsTable: React.FC<ContactsTableProps> = ({
                         : 'hover:bg-slate-50/80'
                     }`}
                   >
+                    {/* Checkbox de selección */}
+                    <td className="px-3 py-3 text-center" onClick={(e) => toggleSelectOne(contact.id, e)}>
+                      <input
+                        type="checkbox"
+                        checked={isChecked}
+                        onChange={() => {}}
+                        className="rounded text-emerald-600 focus:ring-emerald-500 cursor-pointer w-4 h-4"
+                      />
+                    </td>
                     {/* Nombre */}
                     <td className="px-4 py-3 font-semibold text-slate-900">
                       <div className="flex items-center gap-2">
@@ -417,26 +555,83 @@ export const ContactsTable: React.FC<ContactsTableProps> = ({
                       </div>
                     </td>
 
-                    {/* Estado */}
-                    <td className="px-4 py-3 text-center">
-                      {contact.estado === 'Enviado' ? (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-100 text-emerald-800">
-                          <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                          Enviado
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-800">
-                          <Clock className="w-3 h-3 text-amber-600" />
-                          Pendiente
-                        </span>
-                      )}
+                    {/* Estado: Clic directo para alternar sin abrir WhatsApp */}
+                    <td className="px-4 py-3 text-center" onClick={(e) => e.stopPropagation()}>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateStatus(
+                            contact.id,
+                            contact.estado === 'Enviado' ? 'Pendiente' : 'Enviado'
+                          )
+                        }
+                        className={`group inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-semibold transition-all shadow-2xs border cursor-pointer select-none ${
+                          contact.estado === 'Enviado'
+                            ? 'bg-emerald-100 hover:bg-amber-100 text-emerald-800 hover:text-amber-900 border-emerald-300 hover:border-amber-400'
+                            : 'bg-amber-100 hover:bg-emerald-100 text-amber-900 hover:text-emerald-900 border-amber-300 hover:border-emerald-400'
+                        }`}
+                        title={
+                          contact.estado === 'Enviado'
+                            ? 'Estado: ENVIADO. Haz clic aquí para marcar como PENDIENTE'
+                            : 'Estado: PENDIENTE. Haz clic aquí para marcar como ENVIADO (sin enviar WhatsApp)'
+                        }
+                      >
+                        {contact.estado === 'Enviado' ? (
+                          <>
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 group-hover:hidden" />
+                            <RotateCcw className="w-3.5 h-3.5 text-amber-600 hidden group-hover:inline" />
+                            <span className="group-hover:hidden">Enviado</span>
+                            <span className="hidden group-hover:inline font-bold">Marcar Pendiente</span>
+                          </>
+                        ) : (
+                          <>
+                            <Clock className="w-3.5 h-3.5 text-amber-600 group-hover:hidden" />
+                            <Check className="w-3.5 h-3.5 text-emerald-600 hidden group-hover:inline" />
+                            <span className="group-hover:hidden">Pendiente</span>
+                            <span className="hidden group-hover:inline font-bold">Marcar Enviado</span>
+                          </>
+                        )}
+                      </button>
                     </td>
 
                     {/* Acciones */}
                     <td className="px-4 py-3 text-right">
                       <div className="flex items-center justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
                         
-                        {/* Botón WhatsApp */}
+                        {/* Botón directo de cambio de estado a Enviado / Pendiente sin abrir WhatsApp */}
+                        <button
+                          onClick={() =>
+                            onUpdateStatus(
+                              contact.id,
+                              contact.estado === 'Enviado' ? 'Pendiente' : 'Enviado'
+                            )
+                          }
+                          type="button"
+                          className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all shadow-2xs border cursor-pointer ${
+                            contact.estado === 'Enviado'
+                              ? 'bg-slate-50 hover:bg-amber-50 text-slate-600 hover:text-amber-800 border-slate-300 hover:border-amber-300'
+                              : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-300 hover:border-emerald-400'
+                          }`}
+                          title={
+                            contact.estado === 'Enviado'
+                              ? 'Volver a marcar como Pendiente (sin abrir WhatsApp)'
+                              : 'Marcar como Enviado directamente (sin abrir WhatsApp)'
+                          }
+                        >
+                          {contact.estado === 'Enviado' ? (
+                            <>
+                              <RotateCcw className="w-3.5 h-3.5 text-amber-600" />
+                              <span className="hidden xl:inline">Marcar Pendiente</span>
+                            </>
+                          ) : (
+                            <>
+                              <Check className="w-3.5 h-3.5 text-emerald-600" />
+                              <span>Marcar Enviado</span>
+                            </>
+                          )}
+                        </button>
+
+                        {/* Botón WhatsApp (abre la app y marca como Enviado) */}
                         {contact.telefonoValido ? (
                           <button
                             onClick={() => handleSendWhatsApp(contact)}
@@ -446,7 +641,7 @@ export const ContactsTable: React.FC<ContactsTableProps> = ({
                                 ? 'bg-slate-600 hover:bg-slate-700'
                                 : 'bg-[#25D366] hover:bg-[#128C7E]'
                             }`}
-                            title="Abrir WhatsApp en una nueva pestaña"
+                            title="Abrir WhatsApp y marcar como enviado automáticamente"
                           >
                             <MessageCircle className="w-3.5 h-3.5 fill-current" />
                             {contact.estado === 'Enviado' ? 'Reenviar' : 'Enviar por WhatsApp'}
@@ -471,31 +666,12 @@ export const ContactsTable: React.FC<ContactsTableProps> = ({
                           )}
                         </button>
 
-                        {/* Cambiar Estado Manual */}
-                        <button
-                          onClick={() =>
-                            onUpdateStatus(
-                              contact.id,
-                              contact.estado === 'Enviado' ? 'Pendiente' : 'Enviado'
-                            )
-                          }
-                          type="button"
-                          className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors"
-                          title={
-                            contact.estado === 'Enviado'
-                              ? 'Marcar como Pendiente'
-                              : 'Marcar como Enviado'
-                          }
-                        >
-                          <RotateCcw className="w-3.5 h-3.5" />
-                        </button>
-
                         {/* Eliminar Fila */}
                         <button
                           onClick={() => onDeleteContact(contact.id)}
                           type="button"
                           className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
-                          title="Quitar contacto"
+                          title="Quitar contacto de la lista"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -508,6 +684,19 @@ export const ContactsTable: React.FC<ContactsTableProps> = ({
           </tbody>
         </table>
       </div>
+
+      {/* Modal para Agregar Contacto Manualmente */}
+      <AddContactModal
+        isOpen={isAddModalOpen}
+        onClose={() => setIsAddModalOpen(false)}
+        onAddContact={(newContact) => {
+          if (onAddContact) {
+            onAddContact(newContact);
+          }
+          setIsAddModalOpen(false);
+        }}
+        defaultCountryCode={templateConfig.defaultCountryCode}
+      />
     </div>
   );
 };
