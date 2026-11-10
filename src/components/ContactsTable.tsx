@@ -18,11 +18,13 @@ import {
   Building,
   UserPlus,
   CheckSquare,
-  Square
+  Square,
+  Pencil,
+  X
 } from 'lucide-react';
 import { Contact, TemplateConfig } from '../types';
 import { formatMessage } from '../utils/messageFormatter';
-import { buildWhatsAppLink, SUPPORTED_COUNTRIES } from '../utils/phoneFormatter';
+import { buildWhatsAppLink, sanitizeAndFormatPhone, SUPPORTED_COUNTRIES } from '../utils/phoneFormatter';
 import { AddContactModal } from './AddContactModal';
 
 interface ContactsTableProps {
@@ -37,6 +39,7 @@ interface ContactsTableProps {
   selectedContactId?: string;
   onClearContacts?: () => void;
   onAddContact?: (contact: Contact) => void;
+  onUpdatePhone?: (contactId: string, newPhone: string) => void;
 }
 
 export const ContactsTable: React.FC<ContactsTableProps> = ({
@@ -51,12 +54,38 @@ export const ContactsTable: React.FC<ContactsTableProps> = ({
   selectedContactId,
   onClearContacts,
   onAddContact,
+  onUpdatePhone,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'Pendiente' | 'Enviado' | 'invalid' | 'Juan Construye' | 'Bosch & Cia'>('all');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+
+  // Edición rápida de teléfono en línea
+  const [editingPhoneId, setEditingPhoneId] = useState<string | null>(null);
+  const [editingPhoneValue, setEditingPhoneValue] = useState<string>('');
+
+  const startEditingPhone = (contact: Contact, e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    setEditingPhoneId(contact.id);
+    setEditingPhoneValue(contact.telefono || '');
+  };
+
+  const cancelEditingPhone = (e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    setEditingPhoneId(null);
+    setEditingPhoneValue('');
+  };
+
+  const handleSavePhone = (contactId: string, e?: React.MouseEvent | React.FormEvent) => {
+    e?.stopPropagation();
+    if (onUpdatePhone) {
+      onUpdatePhone(contactId, editingPhoneValue);
+    }
+    setEditingPhoneId(null);
+    setEditingPhoneValue('');
+  };
 
   // Filtrado
   const filteredContacts = contacts.filter((c) => {
@@ -376,7 +405,10 @@ export const ContactsTable: React.FC<ContactsTableProps> = ({
                 />
               </th>
               <th className="px-4 py-3">Cliente / Nombre</th>
-              <th className="px-4 py-3">Teléfono / WhatsApp</th>
+              <th className="px-4 py-3">
+                <span>Teléfono / WhatsApp</span>
+                <span className="block text-[9px] font-normal text-slate-400 capitalize">Pasa el cursor para editar</span>
+              </th>
               <th className="px-4 py-3">Empresa / Remito / Detalle</th>
               <th className="px-4 py-3 text-center">
                 <span>Estado</span>
@@ -451,35 +483,124 @@ export const ContactsTable: React.FC<ContactsTableProps> = ({
                       </div>
                     </td>
 
-                    {/* Teléfono */}
+                    {/* Teléfono con modificación interactiva al pasar el mouse (hover) */}
                     <td className="px-4 py-3">
-                      {contact.telefonoValido ? (
-                        <div className="space-y-0.5">
-                          <div className="inline-flex items-center gap-1.5 font-mono text-[11px] bg-slate-100 text-slate-800 px-2 py-0.5 rounded font-medium">
-                            {contact.paisDetectado ? (
-                              <span title={`${contact.paisDetectado.name} (+${contact.paisDetectado.dialCode})`}>
-                                {contact.paisDetectado.flag}
-                              </span>
-                            ) : (
-                              <span className="text-slate-400" title="Número internacional">🌐</span>
-                            )}
-                            <span>+{contact.telefonoFormateado}</span>
-                          </div>
-                          {contact.telefono !== contact.telefonoFormateado && (
-                            <span className="block text-[10px] text-slate-400">
-                              Orig: {contact.telefono}
-                            </span>
-                          )}
+                      {editingPhoneId === contact.id ? (
+                        <div onClick={(e) => e.stopPropagation()}>
+                          <form
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              handleSavePhone(contact.id, e);
+                            }}
+                            className="flex flex-col gap-1.5 p-1.5 bg-white border-2 border-emerald-500 rounded-xl shadow-lg min-w-[210px] z-20 relative"
+                          >
+                            <div className="flex items-center gap-1">
+                              <input
+                                type="text"
+                                autoFocus
+                                value={editingPhoneValue}
+                                onChange={(e) => setEditingPhoneValue(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Escape') {
+                                    cancelEditingPhone(e as any);
+                                  }
+                                }}
+                                placeholder="Ej: 099 123 456"
+                                className="w-full text-xs font-mono px-2 py-1 bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-emerald-500 text-slate-900"
+                              />
+                              <button
+                                type="submit"
+                                className="p-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg transition-colors shrink-0 shadow-2xs cursor-pointer"
+                                title="Guardar teléfono (Enter)"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={cancelEditingPhone}
+                                className="p-1.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-lg transition-colors shrink-0 cursor-pointer"
+                                title="Cancelar edición (Esc)"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+
+                            {/* Previsualización en tiempo real */}
+                            {(() => {
+                              const cleanVal = editingPhoneValue.trim();
+                              if (!cleanVal) {
+                                return (
+                                  <div className="text-[10px] text-slate-400 px-1">
+                                    Escribe el nuevo número
+                                  </div>
+                                );
+                              }
+                              const preview = sanitizeAndFormatPhone(cleanVal, templateConfig.defaultCountryCode);
+                              return (
+                                <div className="flex items-center justify-between text-[10px] px-1 gap-1">
+                                  {preview.isValid ? (
+                                    <span className="text-emerald-700 font-medium flex items-center gap-1 truncate">
+                                      <span>{preview.country?.flag || '✓'}</span>
+                                      <span>+{preview.formatted}</span>
+                                    </span>
+                                  ) : (
+                                    <span className="text-rose-600 font-medium flex items-center gap-1 truncate max-w-[140px]" title={preview.error}>
+                                      <AlertCircle className="w-3 h-3 shrink-0" />
+                                      <span className="truncate">{preview.error || 'Inválido'}</span>
+                                    </span>
+                                  )}
+                                  <span className="text-slate-400 text-[9px] shrink-0">Enter: guardar</span>
+                                </div>
+                              );
+                            })()}
+                          </form>
                         </div>
                       ) : (
-                        <div className="space-y-0.5">
-                          <span className="inline-flex items-center gap-1 text-[11px] text-rose-700 bg-rose-50 px-2 py-0.5 rounded font-medium border border-rose-200">
-                            <AlertCircle className="w-3 h-3" />
-                            {contact.telefono || 'Sin número'}
-                          </span>
-                          <span className="block text-[10px] text-rose-500">
-                            {contact.telefonoError}
-                          </span>
+                        <div
+                          className="group/phone relative inline-flex items-center gap-2 cursor-pointer py-1 px-1.5 -ml-1.5 rounded-lg transition-all hover:bg-slate-100/90"
+                          onClick={(e) => startEditingPhone(contact, e)}
+                          title="Pasa el mouse o haz clic para modificar este número"
+                        >
+                          {contact.telefonoValido ? (
+                            <div className="space-y-0.5">
+                              <div className="inline-flex items-center gap-1.5 font-mono text-[11px] bg-slate-100 group-hover/phone:bg-white group-hover/phone:shadow-2xs text-slate-800 px-2 py-0.5 rounded font-medium border border-transparent group-hover/phone:border-slate-300 transition-all">
+                                {contact.paisDetectado ? (
+                                  <span title={`${contact.paisDetectado.name} (+${contact.paisDetectado.dialCode})`}>
+                                    {contact.paisDetectado.flag}
+                                  </span>
+                                ) : (
+                                  <span className="text-slate-400" title="Número internacional">🌐</span>
+                                )}
+                                <span>+{contact.telefonoFormateado}</span>
+                              </div>
+                              {contact.telefono !== contact.telefonoFormateado && (
+                                <span className="block text-[10px] text-slate-400">
+                                  Orig: {contact.telefono}
+                                </span>
+                              )}
+                            </div>
+                          ) : (
+                            <div className="space-y-0.5">
+                              <span className="inline-flex items-center gap-1 text-[11px] text-rose-700 bg-rose-50 group-hover/phone:bg-rose-100/80 px-2 py-0.5 rounded font-medium border border-rose-200 transition-colors">
+                                <AlertCircle className="w-3 h-3 text-rose-500" />
+                                <span>{contact.telefono || 'Sin número'}</span>
+                              </span>
+                              <span className="block text-[10px] text-rose-500 font-medium">
+                                {contact.telefonoError || 'Clic para corregir'}
+                              </span>
+                            </div>
+                          )}
+
+                          {/* Botón visible al pasar el mouse por encima */}
+                          <button
+                            type="button"
+                            onClick={(e) => startEditingPhone(contact, e)}
+                            className="opacity-0 group-hover/phone:opacity-100 inline-flex items-center gap-1 px-1.5 py-0.5 bg-white hover:bg-emerald-50 text-slate-600 hover:text-emerald-700 border border-slate-300 hover:border-emerald-300 rounded shadow-xs text-[10px] font-semibold transition-all shrink-0 cursor-pointer"
+                            title="Modificar número de teléfono"
+                          >
+                            <Pencil className="w-2.5 h-2.5 text-slate-500 group-hover/phone:text-emerald-600" />
+                            <span>Modificar</span>
+                          </button>
                         </div>
                       )}
                     </td>

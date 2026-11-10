@@ -250,6 +250,34 @@ export default function App() {
     );
   };
 
+  // Modificar teléfono de un contacto cargado
+  const handleUpdatePhone = (contactId: string, newPhone: string) => {
+    const cleanPhone = newPhone.trim();
+    setContacts((prev) =>
+      prev.map((c) => {
+        if (c.id === contactId) {
+          const res = sanitizeAndFormatPhone(cleanPhone, templateConfig.defaultCountryCode);
+          const updatedDatosExtra = c.datosExtra ? { ...c.datosExtra } : {};
+          if (currentMapping.telefonoCol && updatedDatosExtra[currentMapping.telefonoCol] !== undefined) {
+            updatedDatosExtra[currentMapping.telefonoCol] = cleanPhone;
+          }
+          updatedDatosExtra['Telefono'] = cleanPhone;
+
+          return {
+            ...c,
+            telefono: cleanPhone,
+            telefonoFormateado: res.formatted,
+            telefonoValido: res.isValid,
+            telefonoError: res.error,
+            paisDetectado: res.country,
+            datosExtra: updatedDatosExtra,
+          };
+        }
+        return c;
+      })
+    );
+  };
+
   // Agregar contacto manualmente
   const handleAddContact = (newContact: Contact) => {
     if (isSampleData && contacts.length <= 8) {
@@ -349,6 +377,7 @@ export default function App() {
           selectedContactId={selectedContactId}
           onClearContacts={handleClear}
           onAddContact={handleAddContact}
+          onUpdatePhone={handleUpdatePhone}
         />
 
       </main>
