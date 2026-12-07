@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { SpeedInsights } from '@vercel/speed-insights/react';
 import { StatsCards } from './components/StatsCards';
 import { DataImporter } from './components/DataImporter';
 import { TemplateEditor } from './components/TemplateEditor';
@@ -394,6 +395,7 @@ export default function App() {
         onAddContact={handleAddContact}
         defaultCountryCode={templateConfig.defaultCountryCode}
       />
+      <SpeedInsights />
     </div>
   );
 }
