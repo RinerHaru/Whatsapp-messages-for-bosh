@@ -132,11 +132,17 @@ function buildWorkflowsPayload(input: {
   remito?: string;
   isTest: boolean;
 }) {
-  const facts: Array<{ title: string; value: string }> = [
+  const facts: Array<{ title: string; value: string }> = [];
+
+  if (input.empresa) {
+    facts.push({ title: 'Empresa:', value: input.empresa });
+  }
+
+  facts.push(
     { title: 'Cliente:', value: input.cliente },
     { title: 'Vendedor:', value: input.vendedor },
-    { title: 'N° de Factura:', value: input.factura },
-  ];
+    { title: 'N° de Factura:', value: input.factura }
+  );
 
   if (input.remito && input.remito !== input.factura) {
     facts.push({ title: 'N° de Remito:', value: input.remito });
@@ -144,15 +150,19 @@ function buildWorkflowsPayload(input: {
 
   facts.push({ title: 'Fecha y hora:', value: input.fechaHora });
 
+  const isBosch = (input.empresa || '').toLowerCase().includes('bosch');
+  const isJuan = (input.empresa || '').toLowerCase().includes('juan');
+  const titleText = input.isTest
+    ? `Prueba de conexión${input.empresa ? ` — ${input.empresa}` : ''}`
+    : `Aviso enviado por WhatsApp${input.empresa ? ` — ${input.empresa}` : ''}`;
+
   const headerItems: Array<Record<string, unknown>> = [
     {
       type: 'TextBlock',
-      text: input.isTest
-        ? 'Prueba de conexión — Notificador WhatsApp'
-        : 'Aviso enviado por WhatsApp',
+      text: titleText,
       weight: 'Bolder',
       size: 'Medium',
-      color: input.isTest ? 'Accent' : 'Good',
+      color: input.isTest ? 'Accent' : isBosch ? 'Accent' : isJuan ? 'Warning' : 'Good',
       wrap: true,
     },
   ];
@@ -160,7 +170,7 @@ function buildWorkflowsPayload(input: {
   if (input.empresa) {
     headerItems.push({
       type: 'TextBlock',
-      text: input.empresa,
+      text: `Canal asignado: ${input.empresa}`,
       isSubtle: true,
       spacing: 'None',
       size: 'Small',
@@ -207,11 +217,17 @@ function buildLegacyMessageCardPayload(input: {
   remito?: string;
   isTest: boolean;
 }) {
-  const facts: Array<{ name: string; value: string }> = [
+  const facts: Array<{ name: string; value: string }> = [];
+
+  if (input.empresa) {
+    facts.push({ name: 'Empresa', value: input.empresa });
+  }
+
+  facts.push(
     { name: 'Cliente', value: input.cliente },
     { name: 'Vendedor', value: input.vendedor },
-    { name: 'N° de Factura', value: input.factura },
-  ];
+    { name: 'N° de Factura', value: input.factura }
+  );
 
   if (input.remito && input.remito !== input.factura) {
     facts.push({ name: 'N° de Remito', value: input.remito });
@@ -219,17 +235,21 @@ function buildLegacyMessageCardPayload(input: {
 
   facts.push({ name: 'Fecha y hora', value: input.fechaHora });
 
+  const isBosch = (input.empresa || '').toLowerCase().includes('bosch');
+  const isJuan = (input.empresa || '').toLowerCase().includes('juan');
+  const themeColor = input.isTest ? '4F46E5' : isBosch ? '2563EB' : isJuan ? 'D97706' : '10B981';
+
   return {
     '@type': 'MessageCard',
     '@context': 'http://schema.org/extensions',
-    themeColor: input.isTest ? '4F46E5' : '10B981',
+    themeColor,
     summary: input.isTest
-      ? 'Prueba de conexión - Notificador WhatsApp'
-      : `Aviso WhatsApp enviado a ${input.cliente}`,
+      ? `Prueba de conexión${input.empresa ? ` - ${input.empresa}` : ''}`
+      : `Aviso WhatsApp${input.empresa ? ` (${input.empresa})` : ''}: ${input.cliente}`,
     sections: [
       {
-        activityTitle: isTestTitle(input.isTest),
-        activitySubtitle: input.empresa || 'Registro automático de envío',
+        activityTitle: isTestTitle(input.isTest, input.empresa),
+        activitySubtitle: input.empresa ? `Canal ${input.empresa}` : 'Registro automático de envío',
         facts,
         markdown: true,
       },
@@ -237,10 +257,11 @@ function buildLegacyMessageCardPayload(input: {
   };
 }
 
-function isTestTitle(isTest: boolean): string {
+function isTestTitle(isTest: boolean, empresa?: string): string {
+  const suffix = empresa ? ` — ${empresa}` : '';
   return isTest
-    ? 'Prueba de conexión — Notificador WhatsApp'
-    : 'Aviso enviado por WhatsApp';
+    ? `Prueba de conexión${suffix}`
+    : `Aviso enviado por WhatsApp${suffix}`;
 }
 
 export async function sendTeamsWebhookNotification(

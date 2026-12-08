@@ -52,6 +52,8 @@ export type TeamsCompatibilityMode = 'auto' | 'workflows' | 'legacy';
 
 export interface TeamsWebhookConfig {
   enabled: boolean;
+  webhookUrlJuan: string;
+  webhookUrlBosch: string;
   webhookUrl: string;
   compatibilityMode: TeamsCompatibilityMode;
   defaultVendedor: string;
@@ -64,5 +66,7 @@ export interface TeamsDispatchInfo {
   sentAt?: string;
   error?: string;
   formatUsed?: 'workflows' | 'legacy';
+  targetChannel?: 'Juan Construye' | 'Bosch & Cia' | 'General';
 }
+
 

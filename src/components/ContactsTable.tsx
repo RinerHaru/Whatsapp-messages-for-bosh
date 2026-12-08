@@ -27,6 +27,7 @@ import {
 import { Contact, TemplateConfig, TeamsWebhookConfig, TeamsDispatchInfo } from '../types';
 import { formatMessage } from '../utils/messageFormatter';
 import { buildWhatsAppLink, sanitizeAndFormatPhone, SUPPORTED_COUNTRIES } from '../utils/phoneFormatter';
+import { hasAnyTeamsWebhookConfigured } from '../utils/teamsWebhookClient';
 import { AddContactModal } from './AddContactModal';
 
 interface ContactsTableProps {
@@ -133,7 +134,7 @@ export const ContactsTable: React.FC<ContactsTableProps> = ({
     onUpdateStatus(contact.id, 'Enviado');
 
     // Enviar notificación al webhook de Microsoft Teams únicamente al presionar Enviar por WhatsApp
-    if (onNotifyTeams && teamsConfig?.enabled && teamsConfig.webhookUrl.trim()) {
+    if (onNotifyTeams && teamsConfig?.enabled && hasAnyTeamsWebhookConfigured(teamsConfig)) {
       onNotifyTeams(contact);
     }
   };
@@ -504,10 +505,26 @@ export const ContactsTable: React.FC<ContactsTableProps> = ({
                               );
                             }
                             if (teamsInfo.status === 'sent') {
+                              const channelTag =
+                                teamsInfo.targetChannel === 'Bosch & Cia'
+                                  ? 'Bosch'
+                                  : teamsInfo.targetChannel === 'Juan Construye'
+                                  ? 'Juan'
+                                  : teamsInfo.targetChannel;
                               return (
-                                <span className="inline-flex items-center gap-1 text-[10px] text-indigo-700 font-medium mt-0.5 tabular-nums">
+                                <span
+                                  className={`inline-flex items-center gap-1 text-[10px] font-medium mt-0.5 tabular-nums ${
+                                    teamsInfo.targetChannel === 'Bosch & Cia'
+                                      ? 'text-blue-700'
+                                      : teamsInfo.targetChannel === 'Juan Construye'
+                                      ? 'text-amber-700'
+                                      : 'text-indigo-700'
+                                  }`}
+                                >
                                   <BellRing className="w-2.5 h-2.5" />
-                                  <span>Teams ✓ {teamsInfo.sentAt}</span>
+                                  <span>
+                                    Teams{channelTag ? ` (${channelTag})` : ''} ✓ {teamsInfo.sentAt}
+                                  </span>
                                 </span>
                               );
                             }

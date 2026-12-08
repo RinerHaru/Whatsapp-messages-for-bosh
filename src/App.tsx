@@ -22,6 +22,7 @@ import {
   loadTeamsConfig,
   saveTeamsConfig,
   sendContactNotificationToTeams,
+  hasAnyTeamsWebhookConfigured,
 } from './utils/teamsWebhookClient';
 
 export default function App() {
@@ -81,7 +82,7 @@ export default function App() {
   };
 
   const handleNotifyTeams = async (contact: Contact) => {
-    if (!teamsConfig.enabled || !teamsConfig.webhookUrl.trim()) {
+    if (!teamsConfig.enabled || !hasAnyTeamsWebhookConfigured(teamsConfig)) {
       return;
     }
 
@@ -105,6 +106,7 @@ export default function App() {
           status: 'sent',
           sentAt: now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           formatUsed: result.formatUsed,
+          targetChannel: result.targetChannel,
         },
       }));
     } else {
@@ -112,6 +114,7 @@ export default function App() {
         ...prev,
         [contact.id]: {
           status: 'error',
+          targetChannel: result.targetChannel,
           error: result.error || 'Error al enviar el aviso a Microsoft Teams.',
         },
       }));

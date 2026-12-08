@@ -1,9 +1,12 @@
 import { Contact, TeamsCompatibilityMode, TeamsWebhookConfig } from '../types';
+import { detectEmpresaFromRemito } from './empresaDetector';
 
 const TEAMS_STORAGE_KEY = 'whatsapp_notifier_teams_webhook_v1';
 
 export const DEFAULT_TEAMS_CONFIG: TeamsWebhookConfig = {
   enabled: false,
+  webhookUrlJuan: '',
+  webhookUrlBosch: '',
   webhookUrl: '',
   compatibilityMode: 'auto',
   defaultVendedor: '',
@@ -21,6 +24,8 @@ export function loadTeamsConfig(): TeamsWebhookConfig {
 
     return {
       enabled: Boolean(parsed?.enabled),
+      webhookUrlJuan: typeof parsed?.webhookUrlJuan === 'string' ? parsed.webhookUrlJuan : '',
+      webhookUrlBosch: typeof parsed?.webhookUrlBosch === 'string' ? parsed.webhookUrlBosch : '',
       webhookUrl: typeof parsed?.webhookUrl === 'string' ? parsed.webhookUrl : '',
       compatibilityMode: mode,
       defaultVendedor: typeof parsed?.defaultVendedor === 'string' ? parsed.defaultVendedor : '',
@@ -28,6 +33,92 @@ export function loadTeamsConfig(): TeamsWebhookConfig {
   } catch {
     return DEFAULT_TEAMS_CONFIG;
   }
+}
+
+export function hasAnyTeamsWebhookConfigured(config?: TeamsWebhookConfig): boolean {
+  if (!config) return false;
+  return Boolean(
+    config.webhookUrlJuan.trim() ||
+      config.webhookUrlBosch.trim() ||
+      config.webhookUrl.trim()
+  );
+}
+
+export interface ResolvedTeamsTarget {
+  empresa?: string;
+  targetChannel: 'Juan Construye' | 'Bosch & Cia' | 'General';
+  webhookUrl: string;
+  missingReason?: string;
+}
+
+export function resolveTeamsTargetForContact(
+  contact: Contact,
+  teamsConfig: TeamsWebhookConfig,
+  fallbackEmpresa?: string
+): ResolvedTeamsTarget {
+  let detectedEmpresa: string | undefined = contact.empresa;
+
+  if (!detectedEmpresa && contact.datosExtra) {
+    for (const [k, v] of Object.entries(contact.datosExtra)) {
+      const lk = k.toLowerCase();
+      if (lk.includes('empresa') || lk.includes('compan') || lk.includes('razon')) {
+        if (v && String(v).trim()) {
+          detectedEmpresa = String(v).trim();
+          break;
+        }
+      }
+    }
+  }
+
+  if (!detectedEmpresa) {
+    const reDetected = detectEmpresaFromRemito(contact.pedido, contact.datosExtra);
+    if (reDetected.empresa) {
+      detectedEmpresa = reDetected.empresa;
+    }
+  }
+
+  const lowerEmpresa = (detectedEmpresa || '').toLowerCase();
+
+  if (
+    detectedEmpresa === 'Juan Construye' ||
+    lowerEmpresa.includes('juan') ||
+    lowerEmpresa.includes('construye')
+  ) {
+    const url = teamsConfig.webhookUrlJuan.trim() || teamsConfig.webhookUrl.trim();
+    return {
+      empresa: 'Juan Construye',
+      targetChannel: 'Juan Construye',
+      webhookUrl: url,
+      missingReason: url
+        ? undefined
+        : 'Falta configurar el webhook de Microsoft Teams para Juan Construye.',
+    };
+  }
+
+  if (
+    detectedEmpresa === 'Bosch & Cia' ||
+    lowerEmpresa.includes('bosch')
+  ) {
+    const url = teamsConfig.webhookUrlBosch.trim() || teamsConfig.webhookUrl.trim();
+    return {
+      empresa: 'Bosch & Cia',
+      targetChannel: 'Bosch & Cia',
+      webhookUrl: url,
+      missingReason: url
+        ? undefined
+        : 'Falta configurar el webhook de Microsoft Teams para Bosch & Cia.',
+    };
+  }
+
+  const generalUrl = teamsConfig.webhookUrl.trim();
+  return {
+    empresa: detectedEmpresa || fallbackEmpresa || undefined,
+    targetChannel: 'General',
+    webhookUrl: generalUrl,
+    missingReason: generalUrl
+      ? undefined
+      : 'Este contacto no está asociado a Bosch & Cia ni a Juan Construye y no hay webhook general configurado.',
+  };
 }
 
 export function saveTeamsConfig(config: TeamsWebhookConfig): void {
@@ -247,6 +338,7 @@ export interface TeamsNotificationResponse {
   statusCode?: number;
   message?: string;
   error?: string;
+  targetChannel?: 'Juan Construye' | 'Bosch & Cia' | 'General';
 }
 
 function buildClientFallbackPayload(params: {
@@ -269,6 +361,9 @@ function buildClientFallbackPayload(params: {
       : 'workflows';
 
   const facts = [
+    ...(params.empresa
+      ? [{ name: 'Empresa', title: 'Empresa:', value: params.empresa }]
+      : []),
     { name: 'Cliente', title: 'Cliente:', value: params.cliente || 'Cliente sin especificar' },
     { name: 'Vendedor', title: 'Vendedor:', value: params.vendedor || 'No especificado' },
     { name: 'N° de Factura', title: 'N° de Factura:', value: params.factura || 'Sin factura' },
@@ -278,22 +373,33 @@ function buildClientFallbackPayload(params: {
     { name: 'Fecha y hora', title: 'Fecha y hora:', value: params.fechaHora },
   ];
 
+  const isBosch = (params.empresa || '').toLowerCase().includes('bosch');
+  const isJuan = (params.empresa || '').toLowerCase().includes('juan');
+
   if (formatUsed === 'legacy') {
+    const themeColor = params.isTest
+      ? '4F46E5'
+      : isBosch
+      ? '2563EB'
+      : isJuan
+      ? 'D97706'
+      : '10B981';
+
     return {
       formatUsed,
       payload: {
         '@type': 'MessageCard',
         '@context': 'http://schema.org/extensions',
-        themeColor: params.isTest ? '4F46E5' : '10B981',
+        themeColor,
         summary: params.isTest
-          ? 'Prueba de conexión - Notificador WhatsApp'
-          : `Aviso WhatsApp enviado a ${params.cliente}`,
+          ? `Prueba de conexión${params.empresa ? ` - ${params.empresa}` : ''}`
+          : `Aviso WhatsApp${params.empresa ? ` (${params.empresa})` : ''}: ${params.cliente}`,
         sections: [
           {
             activityTitle: params.isTest
-              ? 'Prueba de conexión — Notificador WhatsApp'
-              : 'Aviso enviado por WhatsApp',
-            activitySubtitle: params.empresa || 'Registro automático de envío',
+              ? `Prueba de conexión${params.empresa ? ` — ${params.empresa}` : ''}`
+              : `Aviso enviado por WhatsApp${params.empresa ? ` — ${params.empresa}` : ''}`,
+            activitySubtitle: params.empresa ? `Canal ${params.empresa}` : 'Registro automático de envío',
             facts: facts.map(({ name, value }) => ({ name, value })),
             markdown: true,
           },
@@ -323,18 +429,18 @@ function buildClientFallbackPayload(params: {
                   {
                     type: 'TextBlock',
                     text: params.isTest
-                      ? 'Prueba de conexión — Notificador WhatsApp'
-                      : 'Aviso enviado por WhatsApp',
+                      ? `Prueba de conexión${params.empresa ? ` — ${params.empresa}` : ''}`
+                      : `Aviso enviado por WhatsApp${params.empresa ? ` — ${params.empresa}` : ''}`,
                     weight: 'Bolder',
                     size: 'Medium',
-                    color: params.isTest ? 'Accent' : 'Good',
+                    color: params.isTest ? 'Accent' : isBosch ? 'Accent' : isJuan ? 'Warning' : 'Good',
                     wrap: true,
                   },
                   ...(params.empresa
                     ? [
                         {
                           type: 'TextBlock',
-                          text: params.empresa,
+                          text: `Canal asignado: ${params.empresa}`,
                           isSubtle: true,
                           spacing: 'None',
                           size: 'Small',
@@ -446,26 +552,38 @@ export async function sendContactNotificationToTeams(
   sentDate: Date = new Date(),
   fallbackEmpresa?: string
 ): Promise<TeamsNotificationResponse> {
+  const target = resolveTeamsTargetForContact(contact, teamsConfig, fallbackEmpresa);
+
+  if (!target.webhookUrl) {
+    return {
+      success: false,
+      targetChannel: target.targetChannel,
+      error:
+        target.missingReason ||
+        'No hay URL de webhook configurada para esta empresa.',
+    };
+  }
+
   const vendedor = extractVendedorFromContact(contact, teamsConfig.defaultVendedor);
   const factura = extractFacturaFromContact(contact);
   const fechaHora = formatTeamsTimestamp(sentDate);
   const remito =
     contact.pedido && contact.pedido !== 'Sin número' ? contact.pedido : undefined;
-  const empresa =
-    contact.empresa ||
-    contact.datosExtra?.['Empresa'] ||
-    fallbackEmpresa ||
-    undefined;
 
-  return postToTeamsWebhook({
-    webhookUrl: teamsConfig.webhookUrl,
+  const result = await postToTeamsWebhook({
+    webhookUrl: target.webhookUrl,
     compatibilityMode: teamsConfig.compatibilityMode,
     cliente: contact.nombre || 'Cliente sin nombre',
     vendedor,
     factura,
     fechaHora,
-    empresa,
+    empresa: target.empresa,
     remito,
     isTest: false,
   });
+
+  return {
+    ...result,
+    targetChannel: target.targetChannel,
+  };
 }
