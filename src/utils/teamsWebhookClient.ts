@@ -249,6 +249,115 @@ export interface TeamsNotificationResponse {
   error?: string;
 }
 
+function buildClientFallbackPayload(params: {
+  webhookUrl: string;
+  compatibilityMode: TeamsCompatibilityMode;
+  cliente: string;
+  vendedor: string;
+  factura: string;
+  fechaHora: string;
+  empresa?: string;
+  remito?: string;
+  isTest?: boolean;
+}): { formatUsed: 'workflows' | 'legacy'; payload: Record<string, unknown> } {
+  const detected = detectTeamsUrlType(params.webhookUrl);
+  const formatUsed: 'workflows' | 'legacy' =
+    params.compatibilityMode === 'workflows' || params.compatibilityMode === 'legacy'
+      ? params.compatibilityMode
+      : detected.kind === 'legacy'
+      ? 'legacy'
+      : 'workflows';
+
+  const facts = [
+    { name: 'Cliente', title: 'Cliente:', value: params.cliente || 'Cliente sin especificar' },
+    { name: 'Vendedor', title: 'Vendedor:', value: params.vendedor || 'No especificado' },
+    { name: 'N° de Factura', title: 'N° de Factura:', value: params.factura || 'Sin factura' },
+    ...(params.remito && params.remito !== params.factura
+      ? [{ name: 'N° de Remito', title: 'N° de Remito:', value: params.remito }]
+      : []),
+    { name: 'Fecha y hora', title: 'Fecha y hora:', value: params.fechaHora },
+  ];
+
+  if (formatUsed === 'legacy') {
+    return {
+      formatUsed,
+      payload: {
+        '@type': 'MessageCard',
+        '@context': 'http://schema.org/extensions',
+        themeColor: params.isTest ? '4F46E5' : '10B981',
+        summary: params.isTest
+          ? 'Prueba de conexión - Notificador WhatsApp'
+          : `Aviso WhatsApp enviado a ${params.cliente}`,
+        sections: [
+          {
+            activityTitle: params.isTest
+              ? 'Prueba de conexión — Notificador WhatsApp'
+              : 'Aviso enviado por WhatsApp',
+            activitySubtitle: params.empresa || 'Registro automático de envío',
+            facts: facts.map(({ name, value }) => ({ name, value })),
+            markdown: true,
+          },
+        ],
+      },
+    };
+  }
+
+  return {
+    formatUsed,
+    payload: {
+      type: 'message',
+      attachments: [
+        {
+          contentType: 'application/vnd.microsoft.card.adaptive',
+          contentUrl: null,
+          content: {
+            $schema: 'http://adaptivecards.io/schemas/adaptive-card.json',
+            type: 'AdaptiveCard',
+            version: '1.4',
+            body: [
+              {
+                type: 'Container',
+                style: 'emphasis',
+                bleed: true,
+                items: [
+                  {
+                    type: 'TextBlock',
+                    text: params.isTest
+                      ? 'Prueba de conexión — Notificador WhatsApp'
+                      : 'Aviso enviado por WhatsApp',
+                    weight: 'Bolder',
+                    size: 'Medium',
+                    color: params.isTest ? 'Accent' : 'Good',
+                    wrap: true,
+                  },
+                  ...(params.empresa
+                    ? [
+                        {
+                          type: 'TextBlock',
+                          text: params.empresa,
+                          isSubtle: true,
+                          spacing: 'None',
+                          size: 'Small',
+                          wrap: true,
+                        },
+                      ]
+                    : []),
+                ],
+              },
+              {
+                type: 'FactSet',
+                separator: true,
+                spacing: 'Medium',
+                facts: facts.map(({ title, value }) => ({ title, value })),
+              },
+            ],
+          },
+        },
+      ],
+    },
+  };
+}
+
 export async function postToTeamsWebhook(params: {
   webhookUrl: string;
   compatibilityMode: TeamsCompatibilityMode;
@@ -260,6 +369,8 @@ export async function postToTeamsWebhook(params: {
   remito?: string;
   isTest?: boolean;
 }): Promise<TeamsNotificationResponse> {
+  let backendStatus = 0;
+
   try {
     const res = await fetch('/api/teams-webhook', {
       method: 'POST',
@@ -268,38 +379,65 @@ export async function postToTeamsWebhook(params: {
       },
       body: JSON.stringify(params),
     });
+    backendStatus = res.status;
 
-    let data: TeamsNotificationResponse;
-    try {
-      data = await res.json();
-    } catch {
-      if (res.status === 404) {
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    if (contentType.includes('application/json')) {
+      const data: TeamsNotificationResponse = await res.json();
+      if (!res.ok || !data.success) {
         return {
           success: false,
-          error:
-            'La ruta interna del servidor (/api/teams-webhook) respondió HTTP 404. Recarga la página o verifica que el servidor esté ejecutándose.',
+          error: data.error || `Error al enviar a Microsoft Teams (HTTP ${res.status}).`,
         };
       }
-      return {
-        success: false,
-        error: `Respuesta inesperada del servidor (HTTP ${res.status}).`,
-      };
+      return data;
     }
-
-    if (!res.ok || !data.success) {
-      return {
-        success: false,
-        error: data.error || `Error al enviar a Microsoft Teams (HTTP ${res.status}).`,
-      };
-    }
-
-    return data;
   } catch {
-    return {
-      success: false,
-      error: 'No se pudo conectar con el servidor para enviar la notificación a Teams.',
-    };
+    // Continuar para diagnóstico o fallback si el backend no está disponible
   }
+
+  // Si estamos en un hosting estático sin ruta /api/teams-webhook (404/405), intentar envío directo si el endpoint soporta CORS
+  if (backendStatus === 404 || backendStatus === 405 || backendStatus === 0) {
+    try {
+      const { formatUsed, payload } = buildClientFallbackPayload(params);
+      const directRes = await fetch(params.webhookUrl.trim(), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+      });
+
+      if (directRes.ok) {
+        return {
+          success: true,
+          formatUsed,
+          statusCode: directRes.status,
+          message: 'Tarjeta enviada a Microsoft Teams.',
+        };
+      }
+
+      return {
+        success: false,
+        error: `Microsoft Teams respondió con HTTP ${directRes.status}.`,
+      };
+    } catch {
+      const isSharedStaticPreview =
+        typeof window !== 'undefined' && window.location.hostname.startsWith('ais-pre-');
+
+      return {
+        success: false,
+        error: isSharedStaticPreview
+          ? 'La URL compartida (ais-pre) está sirviendo solo archivos estáticos sin el servidor interno (/api/teams-webhook, HTTP 404), y Microsoft Teams bloquea envíos directos desde el navegador (CORS). Para usar el webhook de Teams, abre la vista previa de desarrollo (ais-dev) o despliega la app con el servidor Node activo.'
+          : 'El servidor interno (/api/teams-webhook) no está disponible en esta URL (HTTP 404) y el navegador bloquea el envío directo a Microsoft Teams (CORS). Abre la aplicación desde el servidor activo o recarga la vista de desarrollo.',
+      };
+    }
+  }
+
+  return {
+    success: false,
+    error: `Respuesta inesperada del servidor (HTTP ${backendStatus}).`,
+  };
 }
 
 export async function sendContactNotificationToTeams(
