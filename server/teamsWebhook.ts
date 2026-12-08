@@ -1,0 +1,315 @@
+export type TeamsCompatibilityMode = 'auto' | 'workflows' | 'legacy';
+export type ResolvedTeamsFormat = 'workflows' | 'legacy';
+
+export interface TeamsWebhookPayloadInput {
+  webhookUrl: string;
+  compatibilityMode?: TeamsCompatibilityMode;
+  cliente: string;
+  vendedor: string;
+  factura: string;
+  fechaHora: string;
+  empresa?: string;
+  remito?: string;
+  isTest?: boolean;
+}
+
+export interface TeamsSendResult {
+  success: boolean;
+  formatUsed: ResolvedTeamsFormat;
+  statusCode: number;
+  message: string;
+}
+
+const ALLOWED_MICROSOFT_HOST_SUFFIXES = [
+  '.webhook.office.com',
+  '.logic.azure.com',
+  '.api.powerplatform.com',
+  '.powerautomate.com',
+  '.flow.microsoft.com',
+];
+
+const ALLOWED_EXACT_MICROSOFT_HOSTS = new Set([
+  'outlook.office.com',
+  'outlook.office365.com',
+]);
+
+function isIpLiteral(hostname: string): boolean {
+  // IPv4 literal
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(hostname)) {
+    return true;
+  }
+  // IPv6 literal (with or without brackets)
+  if (hostname.includes(':') || hostname.startsWith('[')) {
+    return true;
+  }
+  return false;
+}
+
+export function validateAndInspectTeamsUrl(rawUrl: string): {
+  parsedUrl: URL;
+  detectedFormat: ResolvedTeamsFormat;
+} {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    throw new Error('Ingresa la URL del webhook de Microsoft Teams.');
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error('La URL ingresada no tiene un formato válido.');
+  }
+
+  if (parsed.protocol !== 'https:') {
+    throw new Error('La URL del webhook debe utilizar HTTPS (https://).');
+  }
+
+  if (parsed.username || parsed.password) {
+    throw new Error('La URL del webhook no debe incluir credenciales incrustadas.');
+  }
+
+  const hostname = parsed.hostname.toLowerCase().replace(/\.$/, '');
+  if (!hostname || hostname === 'localhost' || isIpLiteral(hostname)) {
+    throw new Error('El destino ingresado no corresponde a un servidor válido de Microsoft Teams.');
+  }
+
+  const isAllowedMicrosoftHost =
+    ALLOWED_EXACT_MICROSOFT_HOSTS.has(hostname) ||
+    ALLOWED_MICROSOFT_HOST_SUFFIXES.some((suffix) => hostname.endsWith(suffix));
+
+  if (!isAllowedMicrosoftHost) {
+    throw new Error(
+      'La URL debe pertenecer a un webhook oficial de Microsoft Teams (Workflows / Power Automate o Incoming Webhook de Office 365).'
+    );
+  }
+
+  const isLegacyHost =
+    hostname.endsWith('.webhook.office.com') || ALLOWED_EXACT_MICROSOFT_HOSTS.has(hostname);
+
+  return {
+    parsedUrl: parsed,
+    detectedFormat: isLegacyHost ? 'legacy' : 'workflows',
+  };
+}
+
+function sanitizeField(value: string | undefined, fallback: string, maxLength = 180): string {
+  const cleaned = (value || '')
+    .replace(/[\u0000-\u001F\u007F]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return fallback;
+  return cleaned.length > maxLength ? `${cleaned.slice(0, maxLength - 1)}…` : cleaned;
+}
+
+function buildWorkflowsPayload(input: {
+  cliente: string;
+  vendedor: string;
+  factura: string;
+  fechaHora: string;
+  empresa?: string;
+  remito?: string;
+  isTest: boolean;
+}) {
+  const facts: Array<{ title: string; value: string }> = [
+    { title: 'Cliente:', value: input.cliente },
+    { title: 'Vendedor:', value: input.vendedor },
+    { title: 'N° de Factura:', value: input.factura },
+  ];
+
+  if (input.remito && input.remito !== input.factura) {
+    facts.push({ title: 'N° de Remito:', value: input.remito });
+  }
+
+  facts.push({ title: 'Fecha y hora:', value: input.fechaHora });
+
+  const headerItems: Array<Record<string, unknown>> = [
+    {
+      type: 'TextBlock',
+      text: input.isTest
+        ? 'Prueba de conexión — Notificador WhatsApp'
+        : 'Aviso enviado por WhatsApp',
+      weight: 'Bolder',
+      size: 'Medium',
+      color: input.isTest ? 'Accent' : 'Good',
+      wrap: true,
+    },
+  ];
+
+  if (input.empresa) {
+    headerItems.push({
+      type: 'TextBlock',
+      text: input.empresa,
+      isSubtle: true,
+      spacing: 'None',
+      size: 'Small',
+      wrap: true,
+    });
+  }
+
+  return {
+    type: 'message',
+    attachments: [
+      {
+        contentType: 'application/vnd.microsoft.card.adaptive',
+        contentUrl: null,
+        content: {
+          $schema: 'http://adaptivecards.io/schemas/adaptive-card.json',
+          type: 'AdaptiveCard',
+          version: '1.4',
+          body: [
+            {
+              type: 'Container',
+              style: 'emphasis',
+              bleed: true,
+              items: headerItems,
+            },
+            {
+              type: 'FactSet',
+              separator: true,
+              spacing: 'Medium',
+              facts,
+            },
+          ],
+        },
+      },
+    ],
+  };
+}
+
+function buildLegacyMessageCardPayload(input: {
+  cliente: string;
+  vendedor: string;
+  factura: string;
+  fechaHora: string;
+  empresa?: string;
+  remito?: string;
+  isTest: boolean;
+}) {
+  const facts: Array<{ name: string; value: string }> = [
+    { name: 'Cliente', value: input.cliente },
+    { name: 'Vendedor', value: input.vendedor },
+    { name: 'N° de Factura', value: input.factura },
+  ];
+
+  if (input.remito && input.remito !== input.factura) {
+    facts.push({ name: 'N° de Remito', value: input.remito });
+  }
+
+  facts.push({ name: 'Fecha y hora', value: input.fechaHora });
+
+  return {
+    '@type': 'MessageCard',
+    '@context': 'http://schema.org/extensions',
+    themeColor: input.isTest ? '4F46E5' : '10B981',
+    summary: input.isTest
+      ? 'Prueba de conexión - Notificador WhatsApp'
+      : `Aviso WhatsApp enviado a ${input.cliente}`,
+    sections: [
+      {
+        activityTitle: input.isTest
+          ? 'Prueba de conexión — Notificador WhatsApp'
+          : 'Aviso enviado por WhatsApp',
+        activitySubtitle: input.empresa || 'Registro automático de envío',
+        facts,
+        markdown: true,
+      },
+    ],
+  };
+}
+
+export async function sendTeamsWebhookNotification(
+  input: TeamsWebhookPayloadInput
+): Promise<TeamsSendResult> {
+  const { parsedUrl, detectedFormat } = validateAndInspectTeamsUrl(input.webhookUrl);
+
+  const requestedMode: TeamsCompatibilityMode =
+    input.compatibilityMode === 'workflows' || input.compatibilityMode === 'legacy'
+      ? input.compatibilityMode
+      : 'auto';
+
+  const formatUsed: ResolvedTeamsFormat =
+    requestedMode === 'auto' ? detectedFormat : requestedMode;
+
+  const cleanData = {
+    cliente: sanitizeField(input.cliente, 'Cliente sin especificar'),
+    vendedor: sanitizeField(input.vendedor, 'No especificado'),
+    factura: sanitizeField(input.factura, 'Sin factura'),
+    fechaHora: sanitizeField(input.fechaHora, new Date().toLocaleString('es-UY')),
+    empresa: input.empresa ? sanitizeField(input.empresa, '') : undefined,
+    remito: input.remito ? sanitizeField(input.remito, '') : undefined,
+    isTest: Boolean(input.isTest),
+  };
+
+  const payload =
+    formatUsed === 'workflows'
+      ? buildWorkflowsPayload(cleanData)
+      : buildLegacyMessageCardPayload(cleanData);
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 10000);
+
+  try {
+    const response = await fetch(parsedUrl.toString(), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+      redirect: 'error',
+      signal: controller.signal,
+    });
+
+    const responseText = await response.text().catch(() => '');
+
+    if (!response.ok) {
+      if (response.status === 401 || response.status === 403) {
+        throw new Error(
+          `Microsoft Teams rechazó la autorización (HTTP ${response.status}). Verifica que la URL del webhook esté completa y vigente.`
+        );
+      }
+      if (response.status === 404 || response.status === 410) {
+        throw new Error(
+          `El webhook de Microsoft Teams no existe o fue eliminado (HTTP ${response.status}).`
+        );
+      }
+      if (response.status === 400) {
+        throw new Error(
+          `Teams rechazó el formato de la tarjeta (HTTP 400). Prueba cambiar el modo de compatibilidad entre Workflows y Conector Clásico.`
+        );
+      }
+      throw new Error(`Microsoft Teams respondió con estado HTTP ${response.status}.`);
+    }
+
+    // Los conectores clásicos a veces responden 200 con texto de error si el payload no coincide
+    if (
+      formatUsed === 'legacy' &&
+      responseText &&
+      responseText.trim() !== '1' &&
+      (responseText.toLowerCase().includes('error') ||
+        responseText.toLowerCase().includes('invalid') ||
+        responseText.toLowerCase().includes('failed'))
+    ) {
+      throw new Error(
+        'Teams devolvió una advertencia de formato. Prueba seleccionar "Workflows (Adaptive Card)" en compatibilidad.'
+      );
+    }
+
+    return {
+      success: true,
+      formatUsed,
+      statusCode: response.status,
+      message:
+        formatUsed === 'workflows'
+          ? 'Tarjeta enviada al flujo de Microsoft Teams.'
+          : 'Tarjeta enviada al conector de Microsoft Teams.',
+    };
+  } catch (err: unknown) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new Error('Tiempo de espera agotado al conectar con Microsoft Teams.');
+    }
+    throw err;
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}

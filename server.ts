@@ -2,6 +2,7 @@ import express from 'express';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
 import { downloadSpreadsheetFromServer } from './server/spreadsheetDownloader';
+import { sendTeamsWebhookNotification } from './server/teamsWebhook';
 
 async function startServer() {
   const app = express();
@@ -47,6 +48,60 @@ async function startServer() {
       return res.status(500).json({
         success: false,
         error: err.message || 'Error al descargar la planilla desde la nube.',
+      });
+    }
+  });
+
+  // Endpoint seguro para enviar notificaciones a webhooks de Microsoft Teams sin CORS
+  app.post('/api/teams-webhook', async (req, res) => {
+    try {
+      const {
+        webhookUrl,
+        compatibilityMode,
+        cliente,
+        vendedor,
+        factura,
+        fechaHora,
+        empresa,
+        remito,
+        isTest,
+      } = req.body || {};
+
+      if (!webhookUrl || typeof webhookUrl !== 'string') {
+        return res.status(400).json({
+          success: false,
+          error: 'Debes configurar la URL del webhook de Microsoft Teams.',
+        });
+      }
+
+      const result = await sendTeamsWebhookNotification({
+        webhookUrl,
+        compatibilityMode,
+        cliente: typeof cliente === 'string' ? cliente : '',
+        vendedor: typeof vendedor === 'string' ? vendedor : '',
+        factura: typeof factura === 'string' ? factura : '',
+        fechaHora: typeof fechaHora === 'string' ? fechaHora : '',
+        empresa: typeof empresa === 'string' ? empresa : undefined,
+        remito: typeof remito === 'string' ? remito : undefined,
+        isTest: Boolean(isTest),
+      });
+
+      return res.json(result);
+    } catch (err: any) {
+      const safeMessage =
+        err instanceof Error ? err.message : 'No se pudo enviar la notificación a Microsoft Teams.';
+      const statusCode =
+        safeMessage.includes('HTTPS') ||
+        safeMessage.includes('formato válido') ||
+        safeMessage.includes('oficial de Microsoft') ||
+        safeMessage.includes('servidor válido') ||
+        safeMessage.includes('Ingresa la URL') ||
+        safeMessage.includes('credenciales')
+          ? 400
+          : 502;
+      return res.status(statusCode).json({
+        success: false,
+        error: safeMessage,
       });
     }
   });

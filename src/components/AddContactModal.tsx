@@ -35,6 +35,7 @@ export const AddContactModal: React.FC<AddContactModalProps> = ({
   const [countryCode, setCountryCode] = useState(defaultCountryCode);
   const [pedido, setPedido] = useState('');
   const [factura, setFactura] = useState('');
+  const [vendedor, setVendedor] = useState('');
   const [fecha, setFecha] = useState(() => {
     const today = new Date();
     const dd = String(today.getDate()).padStart(2, '0');
@@ -109,6 +110,7 @@ export const AddContactModal: React.FC<AddContactModalProps> = ({
     };
 
     if (factura.trim()) extra['Factura'] = factura.trim();
+    if (vendedor.trim()) extra['Vendedor'] = vendedor.trim();
     if (fecha.trim()) extra['Fecha'] = fecha.trim();
     if (detalle.trim()) extra['Detalle'] = detalle.trim();
     if (empresaSelection === 'otra' && empresaCustom.trim()) {
@@ -146,6 +148,7 @@ export const AddContactModal: React.FC<AddContactModalProps> = ({
     setTelefono('');
     setPedido('');
     setFactura('');
+    setVendedor('');
     setDetalle('');
     setErrorValidation(null);
   };
@@ -353,8 +356,21 @@ export const AddContactModal: React.FC<AddContactModalProps> = ({
             </div>
           </div>
 
-          {/* Fecha y Detalle */}
+          {/* Vendedor y Fecha */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">
+                Vendedor (Opcional):
+              </label>
+              <input
+                type="text"
+                value={vendedor}
+                onChange={(e) => setVendedor(e.target.value)}
+                placeholder="Ej: Laura Ravera"
+                className="w-full text-xs px-3 py-2 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500 text-slate-800"
+              />
+            </div>
+
             <div>
               <label className="block font-semibold text-slate-700 mb-1">
                 Fecha del Pedido:
@@ -370,19 +386,20 @@ export const AddContactModal: React.FC<AddContactModalProps> = ({
                 />
               </div>
             </div>
+          </div>
 
-            <div>
-              <label className="block font-semibold text-slate-700 mb-1">
-                Detalle / Observaciones:
-              </label>
-              <input
-                type="text"
-                value={detalle}
-                onChange={(e) => setDetalle(e.target.value)}
-                placeholder="Ej: 3 cajas cerámica, retiro sucursal..."
-                className="w-full text-xs px-3 py-2 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500 text-slate-800"
-              />
-            </div>
+          {/* Detalle / Observaciones */}
+          <div>
+            <label className="block font-semibold text-slate-700 mb-1">
+              Detalle / Observaciones:
+            </label>
+            <input
+              type="text"
+              value={detalle}
+              onChange={(e) => setDetalle(e.target.value)}
+              placeholder="Ej: 3 cajas cerámica, retiro sucursal..."
+              className="w-full text-xs px-3 py-2 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500 text-slate-800"
+            />
           </div>
 
           {/* Estado inicial */}

@@ -20,9 +20,11 @@ import {
   CheckSquare,
   Square,
   Pencil,
-  X
+  X,
+  BellRing,
+  Loader2
 } from 'lucide-react';
-import { Contact, TemplateConfig } from '../types';
+import { Contact, TemplateConfig, TeamsWebhookConfig, TeamsDispatchInfo } from '../types';
 import { formatMessage } from '../utils/messageFormatter';
 import { buildWhatsAppLink, sanitizeAndFormatPhone, SUPPORTED_COUNTRIES } from '../utils/phoneFormatter';
 import { AddContactModal } from './AddContactModal';
@@ -40,6 +42,9 @@ interface ContactsTableProps {
   onClearContacts?: () => void;
   onAddContact?: (contact: Contact) => void;
   onUpdatePhone?: (contactId: string, newPhone: string) => void;
+  teamsConfig?: TeamsWebhookConfig;
+  teamsStatuses?: Record<string, TeamsDispatchInfo>;
+  onNotifyTeams?: (contact: Contact) => void;
 }
 
 export const ContactsTable: React.FC<ContactsTableProps> = ({
@@ -55,6 +60,9 @@ export const ContactsTable: React.FC<ContactsTableProps> = ({
   onClearContacts,
   onAddContact,
   onUpdatePhone,
+  teamsConfig,
+  teamsStatuses,
+  onNotifyTeams,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'Pendiente' | 'Enviado' | 'invalid' | 'Juan Construye' | 'Bosch & Cia'>('all');
@@ -123,6 +131,11 @@ export const ContactsTable: React.FC<ContactsTableProps> = ({
 
     // Marcar automáticamente como enviado
     onUpdateStatus(contact.id, 'Enviado');
+
+    // Enviar notificación al webhook de Microsoft Teams únicamente al presionar Enviar por WhatsApp
+    if (onNotifyTeams && teamsConfig?.enabled && teamsConfig.webhookUrl.trim()) {
+      onNotifyTeams(contact);
+    }
   };
 
   const handleCopyMessage = (contact: Contact) => {
@@ -479,6 +492,45 @@ export const ContactsTable: React.FC<ContactsTableProps> = ({
                               {contact.enviadoAt}
                             </span>
                           )}
+                          {(() => {
+                            const teamsInfo = teamsStatuses?.[contact.id];
+                            if (!teamsInfo || teamsInfo.status === 'idle') return null;
+                            if (teamsInfo.status === 'sending') {
+                              return (
+                                <span className="inline-flex items-center gap-1 text-[10px] text-indigo-600 font-medium mt-0.5">
+                                  <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                                  <span>Enviando a Teams…</span>
+                                </span>
+                              );
+                            }
+                            if (teamsInfo.status === 'sent') {
+                              return (
+                                <span className="inline-flex items-center gap-1 text-[10px] text-indigo-700 font-medium mt-0.5 tabular-nums">
+                                  <BellRing className="w-2.5 h-2.5" />
+                                  <span>Teams ✓ {teamsInfo.sentAt}</span>
+                                </span>
+                              );
+                            }
+                            return (
+                              <span
+                                className="inline-flex items-center gap-1.5 text-[10px] text-rose-600 font-medium mt-0.5"
+                                title={teamsInfo.error}
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <AlertCircle className="w-2.5 h-2.5 shrink-0" />
+                                <span className="truncate max-w-[140px]">Error Teams</span>
+                                {onNotifyTeams && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onNotifyTeams(contact)}
+                                    className="underline hover:text-rose-800 font-semibold cursor-pointer"
+                                  >
+                                    Reintentar
+                                  </button>
+                                )}
+                              </span>
+                            );
+                          })()}
                         </div>
                       </div>
                     </td>

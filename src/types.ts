@@ -47,3 +47,22 @@ export interface CountryCodeOption {
   flag: string;
   example: string;
 }
+
+export type TeamsCompatibilityMode = 'auto' | 'workflows' | 'legacy';
+
+export interface TeamsWebhookConfig {
+  enabled: boolean;
+  webhookUrl: string;
+  compatibilityMode: TeamsCompatibilityMode;
+  defaultVendedor: string;
+}
+
+export type TeamsDispatchStatus = 'idle' | 'sending' | 'sent' | 'error';
+
+export interface TeamsDispatchInfo {
+  status: TeamsDispatchStatus;
+  sentAt?: string;
+  error?: string;
+  formatUsed?: 'workflows' | 'legacy';
+}
+

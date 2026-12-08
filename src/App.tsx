@@ -5,11 +5,24 @@ import { TemplateEditor } from './components/TemplateEditor';
 import { ContactsTable } from './components/ContactsTable';
 import { StandaloneExportModal } from './components/StandaloneExportModal';
 import { AddContactModal } from './components/AddContactModal';
-import { Contact, ColumnMapping, TemplateConfig, ImportStats } from './types';
+import { TeamsWebhookPanel } from './components/TeamsWebhookPanel';
+import {
+  Contact,
+  ColumnMapping,
+  TemplateConfig,
+  ImportStats,
+  TeamsWebhookConfig,
+  TeamsDispatchInfo,
+} from './types';
 import { getSampleContacts, SAMPLE_CSV_CONTENT } from './data/sampleContacts';
 import { DEFAULT_TEMPLATE } from './utils/messageFormatter';
 import { sanitizeAndFormatPhone } from './utils/phoneFormatter';
 import { detectEmpresaFromRemito } from './utils/empresaDetector';
+import {
+  loadTeamsConfig,
+  saveTeamsConfig,
+  sendContactNotificationToTeams,
+} from './utils/teamsWebhookClient';
 
 export default function App() {
   // Contactos inicializados con datos de muestra para que la app sea interactiva desde el primer segundo
@@ -57,6 +70,53 @@ export default function App() {
 
   // Modal de exportación
   const [isExportOpen, setIsExportOpen] = useState(false);
+
+  // Configuración y estado de envíos a Microsoft Teams Webhook
+  const [teamsConfig, setTeamsConfig] = useState<TeamsWebhookConfig>(() => loadTeamsConfig());
+  const [teamsStatuses, setTeamsStatuses] = useState<Record<string, TeamsDispatchInfo>>({});
+
+  const handleChangeTeamsConfig = (newConfig: TeamsWebhookConfig) => {
+    setTeamsConfig(newConfig);
+    saveTeamsConfig(newConfig);
+  };
+
+  const handleNotifyTeams = async (contact: Contact) => {
+    if (!teamsConfig.enabled || !teamsConfig.webhookUrl.trim()) {
+      return;
+    }
+
+    const now = new Date();
+    setTeamsStatuses((prev) => ({
+      ...prev,
+      [contact.id]: { status: 'sending' },
+    }));
+
+    const result = await sendContactNotificationToTeams(
+      contact,
+      teamsConfig,
+      now,
+      templateConfig.empresa
+    );
+
+    if (result.success) {
+      setTeamsStatuses((prev) => ({
+        ...prev,
+        [contact.id]: {
+          status: 'sent',
+          sentAt: now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          formatUsed: result.formatUsed,
+        },
+      }));
+    } else {
+      setTeamsStatuses((prev) => ({
+        ...prev,
+        [contact.id]: {
+          status: 'error',
+          error: result.error || 'Error al enviar el aviso a Microsoft Teams.',
+        },
+      }));
+    }
+  };
 
   // Manejador de cambio de código de país por defecto
   const handleCountryCodeChange = (newCode: string) => {
@@ -364,6 +424,14 @@ export default function App() {
           headers={headers}
         />
 
+        {/* Integración Microsoft Teams Webhook */}
+        <TeamsWebhookPanel
+          config={teamsConfig}
+          onChangeConfig={handleChangeTeamsConfig}
+          selectedContact={selectedContact}
+          defaultEmpresa={templateConfig.empresa}
+        />
+
         {/* Paso 3: Tabla Interactiva con Envío a WhatsApp */}
         <ContactsTable
           contacts={contacts}
@@ -378,6 +446,9 @@ export default function App() {
           onClearContacts={handleClear}
           onAddContact={handleAddContact}
           onUpdatePhone={handleUpdatePhone}
+          teamsConfig={teamsConfig}
+          teamsStatuses={teamsStatuses}
+          onNotifyTeams={handleNotifyTeams}
         />
 
       </main>
