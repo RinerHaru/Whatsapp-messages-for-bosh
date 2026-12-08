@@ -24,6 +24,7 @@ const ALLOWED_MICROSOFT_HOST_SUFFIXES = [
   '.webhook.office.com',
   '.logic.azure.com',
   '.api.powerplatform.com',
+  '.api.powerplatform.us',
   '.powerautomate.com',
   '.flow.microsoft.com',
 ];
@@ -49,7 +50,7 @@ export function validateAndInspectTeamsUrl(rawUrl: string): {
   parsedUrl: URL;
   detectedFormat: ResolvedTeamsFormat;
 } {
-  const trimmed = rawUrl.trim();
+  const trimmed = rawUrl.trim().replace(/^["'<]+|[>"']+$/g, '').trim();
   if (!trimmed) {
     throw new Error('Ingresa la URL del webhook de Microsoft Teams.');
   }
@@ -87,10 +88,30 @@ export function validateAndInspectTeamsUrl(rawUrl: string): {
   const isLegacyHost =
     hostname.endsWith('.webhook.office.com') || ALLOWED_EXACT_MICROSOFT_HOSTS.has(hostname);
 
+  if (!isLegacyHost && !parsed.searchParams.get('sig')) {
+    throw new Error(
+      'La URL de Workflows está incompleta (falta el parámetro de firma ?...&sig=). Copia la URL HTTP POST completa desde Teams > Workflows.'
+    );
+  }
+
   return {
     parsedUrl: parsed,
     detectedFormat: isLegacyHost ? 'legacy' : 'workflows',
   };
+}
+
+function extractTeamsErrorCode(responseText: string): string | null {
+  if (!responseText) return null;
+  try {
+    const parsed = JSON.parse(responseText);
+    const code = parsed?.error?.code || parsed?.code;
+    if (typeof code === 'string' && code.trim()) {
+      return code.trim().slice(0, 64);
+    }
+  } catch {
+    // No es JSON; ignorar
+  }
+  return null;
 }
 
 function sanitizeField(value: string | undefined, fallback: string, maxLength = 180): string {
@@ -207,15 +228,19 @@ function buildLegacyMessageCardPayload(input: {
       : `Aviso WhatsApp enviado a ${input.cliente}`,
     sections: [
       {
-        activityTitle: input.isTest
-          ? 'Prueba de conexión — Notificador WhatsApp'
-          : 'Aviso enviado por WhatsApp',
+        activityTitle: isTestTitle(input.isTest),
         activitySubtitle: input.empresa || 'Registro automático de envío',
         facts,
         markdown: true,
       },
     ],
   };
+}
+
+function isTestTitle(isTest: boolean): string {
+  return isTest
+    ? 'Prueba de conexión — Notificador WhatsApp'
+    : 'Aviso enviado por WhatsApp';
 }
 
 export async function sendTeamsWebhookNotification(
@@ -254,6 +279,7 @@ export async function sendTeamsWebhookNotification(
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
+        Accept: 'application/json, text/plain, */*',
       },
       body: JSON.stringify(payload),
       redirect: 'error',
@@ -263,22 +289,36 @@ export async function sendTeamsWebhookNotification(
     const responseText = await response.text().catch(() => '');
 
     if (!response.ok) {
+      const hostname = parsedUrl.hostname.toLowerCase();
+      const errorCode = extractTeamsErrorCode(responseText);
+      const codeSuffix = errorCode ? ` [${errorCode}]` : '';
+
       if (response.status === 401 || response.status === 403) {
         throw new Error(
-          `Microsoft Teams rechazó la autorización (HTTP ${response.status}). Verifica que la URL del webhook esté completa y vigente.`
+          `Microsoft Teams rechazó la autorización (HTTP ${response.status})${codeSuffix}. Verifica que la URL del webhook esté completa y vigente.`
         );
       }
       if (response.status === 404 || response.status === 410) {
+        if (hostname.endsWith('.logic.azure.com')) {
+          throw new Error(
+            `Microsoft Teams devolvió HTTP ${response.status}${codeSuffix}: Microsoft retiró las URLs antiguas de logic.azure.com. Abre tu flujo en Teams > Workflows (o Power Automate) y copia la nueva URL que usa api.powerplatform.com.`
+          );
+        }
+        if (detectedFormat === 'legacy') {
+          throw new Error(
+            `Microsoft Teams devolvió HTTP ${response.status}${codeSuffix}: este conector clásico fue eliminado, la URL está incompleta o los Conectores de Office 365 ya fueron retirados. Crea un webhook nuevo desde la app Workflows de tu canal en Teams.`
+          );
+        }
         throw new Error(
-          `El webhook de Microsoft Teams no existe o fue eliminado (HTTP ${response.status}).`
+          `Microsoft Teams devolvió HTTP ${response.status}${codeSuffix}: no se encontró el flujo activo. Revisa en Teams > Workflows que el flujo esté Activado (Turned on) y guardado, o vuelve a copiar la URL HTTP POST completa del desencadenador.`
         );
       }
       if (response.status === 400) {
         throw new Error(
-          `Teams rechazó el formato de la tarjeta (HTTP 400). Prueba cambiar el modo de compatibilidad entre Workflows y Conector Clásico.`
+          `Teams rechazó el formato de la tarjeta (HTTP 400)${codeSuffix}. Prueba cambiar el modo de compatibilidad entre Workflows y Conector Clásico.`
         );
       }
-      throw new Error(`Microsoft Teams respondió con estado HTTP ${response.status}.`);
+      throw new Error(`Microsoft Teams respondió con estado HTTP ${response.status}${codeSuffix}.`);
     }
 
     // Los conectores clásicos a veces responden 200 con texto de error si el payload no coincide

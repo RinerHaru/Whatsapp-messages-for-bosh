@@ -45,7 +45,7 @@ export type DetectedUrlCompatibility =
   | { kind: 'invalid'; label: string; reason: string };
 
 export function detectTeamsUrlType(rawUrl: string): DetectedUrlCompatibility {
-  const trimmed = rawUrl.trim();
+  const trimmed = rawUrl.trim().replace(/^["'<]+|[>"']+$/g, '').trim();
   if (!trimmed) {
     return { kind: 'empty', label: 'Sin URL configurada' };
   }
@@ -82,14 +82,26 @@ export function detectTeamsUrlType(rawUrl: string): DetectedUrlCompatibility {
   }
 
   if (
-    host.endsWith('.logic.azure.com') ||
     host.endsWith('.api.powerplatform.com') ||
+    host.endsWith('.api.powerplatform.us') ||
     host.endsWith('.powerautomate.com') ||
-    host.endsWith('.flow.microsoft.com')
+    host.endsWith('.flow.microsoft.com') ||
+    host.endsWith('.logic.azure.com')
   ) {
+    if (!parsed.searchParams.get('sig')) {
+      return {
+        kind: 'invalid',
+        label: 'URL de Workflows incompleta',
+        reason:
+          'Falta el parámetro de firma (?...&sig=). Copia la URL HTTP POST completa desde Teams > Workflows.',
+      };
+    }
+
     return {
       kind: 'workflows',
-      label: 'Workflows / Power Automate detectado',
+      label: host.endsWith('.logic.azure.com')
+        ? 'Workflows antiguo (logic.azure.com — usa api.powerplatform.com si falla)'
+        : 'Workflows / Power Automate detectado',
     };
   }
 
@@ -97,7 +109,7 @@ export function detectTeamsUrlType(rawUrl: string): DetectedUrlCompatibility {
     kind: 'invalid',
     label: 'Dominio no reconocido',
     reason:
-      'Debe ser un enlace oficial de Workflows (Power Automate / Azure Logic) o Incoming Webhook de Office 365.',
+      'Debe ser un enlace oficial de Workflows (api.powerplatform.com / Power Automate) o Incoming Webhook de Office 365.',
   };
 }
 
@@ -261,6 +273,13 @@ export async function postToTeamsWebhook(params: {
     try {
       data = await res.json();
     } catch {
+      if (res.status === 404) {
+        return {
+          success: false,
+          error:
+            'La ruta interna del servidor (/api/teams-webhook) respondió HTTP 404. Recarga la página o verifica que el servidor esté ejecutándose.',
+        };
+      }
       return {
         success: false,
         error: `Respuesta inesperada del servidor (HTTP ${res.status}).`,

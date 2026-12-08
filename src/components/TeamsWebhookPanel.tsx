@@ -64,7 +64,7 @@ export const TeamsWebhookPanel: React.FC<TeamsWebhookPanelProps> = ({
     e?.preventDefault();
     setTestFeedback(null);
 
-    const cleanedUrl = draftUrl.trim();
+    const cleanedUrl = draftUrl.trim().replace(/^["'<]+|[>"']+$/g, '').trim();
     if (draftEnabled && !cleanedUrl) {
       setTestFeedback({
         type: 'error',
@@ -116,7 +116,7 @@ export const TeamsWebhookPanel: React.FC<TeamsWebhookPanelProps> = ({
   const handleSendTest = async () => {
     setTestFeedback(null);
 
-    const cleanedUrl = draftUrl.trim();
+    const cleanedUrl = draftUrl.trim().replace(/^["'<]+|[>"']+$/g, '').trim();
     if (!cleanedUrl) {
       setTestFeedback({
         type: 'error',
@@ -327,7 +327,7 @@ export const TeamsWebhookPanel: React.FC<TeamsWebhookPanelProps> = ({
                     setDraftUrl(e.target.value);
                     setTestFeedback(null);
                   }}
-                  placeholder="https://prod-xx.westus.logic.azure.com:443/workflows/... o https://xxx.webhook.office.com/..."
+                  placeholder="https://...environment.api.powerplatform.com/powerautomate/automations/direct/workflows/..."
                   className="w-full text-xs font-mono pl-3 pr-10 py-2.5 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-800"
                 />
                 <button
@@ -340,7 +340,7 @@ export const TeamsWebhookPanel: React.FC<TeamsWebhookPanelProps> = ({
                 </button>
               </div>
               <p className="text-[11px] text-slate-500 mt-1">
-                Compatible con <strong>Workflows (Power Automate)</strong> y <strong>Incoming Webhook clásico</strong>. Se guarda localmente en este navegador.
+                En Teams: menú <strong>...</strong> del canal → <strong>Workflows</strong> → <em>"Publicar en un canal cuando se recibe una solicitud de webhook"</em>. Se guarda localmente en este navegador.
               </p>
             </div>
 

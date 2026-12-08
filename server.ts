@@ -95,6 +95,7 @@ async function startServer() {
         safeMessage.includes('formato válido') ||
         safeMessage.includes('oficial de Microsoft') ||
         safeMessage.includes('servidor válido') ||
+        safeMessage.includes('incompleta') ||
         safeMessage.includes('Ingresa la URL') ||
         safeMessage.includes('credenciales')
           ? 400
