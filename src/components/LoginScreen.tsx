@@ -76,14 +76,15 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
 
     setErrorMessage(null);
 
-    if (!username || !password) {
+    const cleanUsername = username.trim();
+    if (!cleanUsername || !password) {
       setErrorMessage('Ingresa tu usuario y contraseña para continuar.');
       return;
     }
 
     setIsSubmitting(true);
     try {
-      const result: LoginResult = await loginWithCredentials(username, password);
+      const result: LoginResult = await loginWithCredentials(cleanUsername, password);
 
       if (result.success && result.token) {
         setUsername('');
@@ -239,6 +240,11 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
             <p className="text-[11px] text-slate-400">
               Distingue mayúsculas, minúsculas y símbolos.
             </p>
+            {password !== password.trim() && (
+              <p className="text-[11px] text-amber-700 font-medium">
+                Aviso: la contraseña tiene espacios al inicio o al final.
+              </p>
+            )}
           </div>
 
           <button

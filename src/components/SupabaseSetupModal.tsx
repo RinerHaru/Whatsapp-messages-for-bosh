@@ -423,9 +423,9 @@ export const SupabaseSetupModal: React.FC<SupabaseSetupModalProps> = ({
                 </div>
 
                 <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-2.5">
-                  <strong>Importante en Via Editor:</strong> si tu clave pública comienza con{' '}
-                  <code>sb_publishable_</code> (en lugar de <code>eyJ...</code>), desactiva la casilla{' '}
-                  <strong>Verify JWT</strong> en la configuración de cada función al guardarla/desplegarla.
+                  <strong>Importante en cada una de las 5 funciones:</strong> en Supabase →{' '}
+                  <strong>Edge Functions → selecciona la función → Settings/Details</strong>, desactiva la casilla{' '}
+                  <strong>Verify JWT</strong> (especialmente si usas clave <code>sb_publishable_</code>; la seguridad se valida internamente con tu sesión cifrada). Si queda activada, el navegador mostrará <em>Failed to fetch</em>.
                 </p>
 
                 <details className="rounded-xl border border-slate-200 bg-white p-3">

@@ -167,7 +167,13 @@ export async function invokeSupabaseEdgeFunction<T = Record<string, unknown>>(
     };
   } catch (err) {
     if (err instanceof Error && err.name === 'AbortError') {
-      throw new Error('Tiempo de espera agotado al conectar con Supabase.');
+      throw new Error(`Tiempo de espera agotado al conectar con "${functionName}" en Supabase.`);
+    }
+    const msg = err instanceof Error ? err.message : '';
+    if (err instanceof TypeError || msg.toLowerCase().includes('failed to fetch')) {
+      throw new Error(
+        `No se pudo conectar con la función "${functionName}" en Supabase (Failed to fetch / bloqueo CORS). Verifica en tu panel de Supabase → Edge Functions que "${functionName}" esté desplegada con el código actual y que tenga desactivado "Verify JWT" en su configuración.`
+      );
     }
     throw err;
   } finally {
@@ -189,9 +195,64 @@ export async function testSupabaseEdgeConnection(
     );
 
     if (res.ok && res.data?.ok) {
+      const otherFunctions = [
+        'teams-config',
+        'teams-webhook',
+        'fetch-spreadsheet',
+        'workspace-data',
+      ] as const;
+
+      const checks = await Promise.all(
+        otherFunctions.map(async (fnName) => {
+          try {
+            const checkRes = await invokeSupabaseEdgeFunction<{
+              success?: boolean;
+              error?: string;
+              message?: string;
+            }>(
+              fnName,
+              { action: 'status' },
+              { overrideConfig: { url, anonKey }, timeoutMs: 8000 }
+            );
+            // Nuestras funciones responden 401 JSON con { success: false, error: ... } cuando no hay sesión
+            const isReachableAppFn =
+              checkRes.status === 401 &&
+              checkRes.data !== null &&
+              checkRes.data.success === false &&
+              typeof checkRes.data.error === 'string';
+            return {
+              fnName,
+              ok: checkRes.ok || isReachableAppFn,
+              reason:
+                checkRes.status === 404
+                  ? 'no desplegada (404)'
+                  : checkRes.status === 401 && !isReachableAppFn
+                  ? 'Verify JWT activado'
+                  : `HTTP ${checkRes.status}`,
+            };
+          } catch {
+            return {
+              fnName,
+              ok: false,
+              reason: 'no desplegada o con Verify JWT activado',
+            };
+          }
+        })
+      );
+
+      const pending = checks.filter((c) => !c.ok);
+      if (pending.length > 0) {
+        const list = pending.map((p) => `${p.fnName} (${p.reason})`).join(', ');
+        return {
+          ok: false,
+          needsDeploy: true,
+          message: `app-auth responde bien, pero faltan o bloquean CORS las funciones: ${list}. Despliégalas en la pestaña "2. Guía SQL y Funciones Edge" y desactiva "Verify JWT" en cada una.`,
+        };
+      }
+
       return {
         ok: true,
-        message: 'Conexión verificada con las funciones Edge de tu proyecto Supabase.',
+        message: 'Conexión verificada con las 5 funciones Edge de tu proyecto Supabase.',
       };
     }
 
@@ -200,14 +261,14 @@ export async function testSupabaseEdgeConnection(
         ok: false,
         needsDeploy: true,
         message:
-          'El proyecto Supabase responde, pero falta desplegar las Edge Functions (app-auth devolvió HTTP 404). Sigue la pestaña "Guía SQL y Funciones".',
+          'El proyecto Supabase responde, pero falta desplegar las Edge Functions (app-auth devolvió HTTP 404). Sigue la pestaña "2. Guía SQL y Funciones Edge".',
       };
     }
 
     if (res.status === 401 || res.status === 403) {
       return {
         ok: false,
-        message: 'La clave pública (anon) fue rechazada por Supabase. Verifica que corresponda a ese proyecto.',
+        message: 'La clave pública (anon) fue rechazada por Supabase o falta desactivar "Verify JWT" en app-auth.',
       };
     }
 
@@ -218,6 +279,7 @@ export async function testSupabaseEdgeConnection(
   } catch (err) {
     return {
       ok: false,
+      needsDeploy: true,
       message:
         err instanceof Error
           ? err.message
