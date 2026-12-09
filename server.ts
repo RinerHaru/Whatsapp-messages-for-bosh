@@ -4,11 +4,19 @@ import { createServer as createViteServer } from 'vite';
 import { downloadSpreadsheetFromServer } from './server/spreadsheetDownloader';
 import { sendTeamsWebhookNotification } from './server/teamsWebhook';
 import {
+  AuthenticatedRequest,
   handleLoginRequest,
   handleLogoutRequest,
   handleSessionCheckRequest,
+  handleUsersManagementRequest,
   requireAuthenticatedSession,
 } from './server/auth';
+import {
+  readLocalUserTeamsConfig,
+  readLocalUserWorkspace,
+  writeLocalUserTeamsConfig,
+  writeLocalUserWorkspace,
+} from './server/workspaceStore';
 
 interface RateLimitBucket {
   count: number;
@@ -160,7 +168,10 @@ async function startServer() {
     next();
   });
 
-  // Límite estricto de cuerpo JSON (solo se envían URLs o metadatos de tarjeta)
+  // Límite amplio únicamente para guardar planillas del espacio de trabajo por usuario
+  app.use('/api/workspace', express.json({ limit: '10mb' }));
+
+  // Límite estricto de cuerpo JSON para el resto de endpoints
   app.use(express.json({ limit: '1mb' }));
 
   // Manejo limpio de JSON malformado sin exponer stack traces
@@ -207,6 +218,131 @@ async function startServer() {
   app.post('/api/auth/logout', enforceSameOriginRequest, (req, res) => {
     return handleLogoutRequest(req, res);
   });
+
+  // Administración de usuarios (solo administrador autenticado)
+  app.post(
+    '/api/users',
+    enforceSameOriginRequest,
+    requireAuthenticatedSession,
+    apiPostRateLimiter,
+    async (req, res) => {
+      try {
+        return await handleUsersManagementRequest(req as AuthenticatedRequest, res);
+      } catch {
+        return res.status(500).json({
+          success: false,
+          error: 'Error interno al gestionar usuarios.',
+        });
+      }
+    }
+  );
+
+  // Espacio de trabajo persistente e independiente por usuario
+  app.post(
+    '/api/workspace',
+    enforceSameOriginRequest,
+    requireAuthenticatedSession,
+    apiPostRateLimiter,
+    (req, res) => {
+      const authReq = req as AuthenticatedRequest;
+      const userId = authReq.sessionUser?.id;
+      if (!userId) {
+        return res.status(401).json({ success: false, error: 'Sesión inválida.' });
+      }
+
+      const body = req.body || {};
+      const action = typeof body.action === 'string' ? body.action : 'get';
+
+      if (action === 'get') {
+        const ws = readLocalUserWorkspace(userId);
+        return res.json({
+          success: true,
+          found: Boolean(ws),
+          workspace: ws,
+        });
+      }
+
+      if (action === 'save') {
+        const ws = body.workspace;
+        if (!ws || typeof ws !== 'object' || !Array.isArray(ws.contacts)) {
+          return res.status(400).json({
+            success: false,
+            error: 'Datos de espacio de trabajo inválidos.',
+          });
+        }
+        if (ws.contacts.length > 10000) {
+          return res.status(400).json({
+            success: false,
+            error: 'Máximo 10000 contactos permitidos por cuenta.',
+          });
+        }
+        const updatedAt = new Date().toISOString();
+        writeLocalUserWorkspace(userId, {
+          contacts: ws.contacts,
+          headers: Array.isArray(ws.headers)
+            ? ws.headers.filter((h: unknown): h is string => typeof h === 'string').slice(0, 100)
+            : [],
+          columnMapping:
+            ws.columnMapping && typeof ws.columnMapping === 'object' ? ws.columnMapping : {},
+          templateConfig:
+            ws.templateConfig && typeof ws.templateConfig === 'object' ? ws.templateConfig : {},
+          teamsStatuses:
+            ws.teamsStatuses && typeof ws.teamsStatuses === 'object' ? ws.teamsStatuses : {},
+          importMode: ws.importMode === 'replace' ? 'replace' : 'append',
+          selectedContactId:
+            typeof ws.selectedContactId === 'string' ? ws.selectedContactId.slice(0, 128) : null,
+          isSampleData: Boolean(ws.isSampleData),
+          rawCsvText:
+            typeof ws.rawCsvText === 'string' ? ws.rawCsvText.slice(0, 2 * 1024 * 1024) : '',
+          updatedAt,
+        });
+        return res.json({ success: true, updatedAt });
+      }
+
+      return res.status(400).json({ success: false, error: 'Acción inválida.' });
+    }
+  );
+
+  // Configuración de webhooks de Teams por usuario en modo local
+  app.post(
+    '/api/teams-config',
+    enforceSameOriginRequest,
+    requireAuthenticatedSession,
+    apiPostRateLimiter,
+    (req, res) => {
+      const authReq = req as AuthenticatedRequest;
+      const userId = authReq.sessionUser?.id;
+      if (!userId) {
+        return res.status(401).json({ success: false, error: 'Sesión inválida.' });
+      }
+
+      const body = req.body || {};
+      const action = typeof body.action === 'string' ? body.action : 'get';
+
+      if (action === 'get') {
+        const cfg = readLocalUserTeamsConfig(userId);
+        return res.json({
+          success: true,
+          config: cfg || {
+            enabled: false,
+            webhookUrlJuan: '',
+            webhookUrlBosch: '',
+            webhookUrl: '',
+            compatibilityMode: 'auto',
+            defaultVendedor: '',
+          },
+        });
+      }
+
+      if (action === 'save') {
+        const cfg = body.config && typeof body.config === 'object' ? body.config : {};
+        writeLocalUserTeamsConfig(userId, cfg);
+        return res.json({ success: true, config: cfg });
+      }
+
+      return res.status(400).json({ success: false, error: 'Acción inválida.' });
+    }
+  );
 
   // Endpoint para descargar libros de Excel y Google Sheets de forma segura y sin problemas de CORS
   app.post(

@@ -22,10 +22,12 @@ import {
   saveSupabaseConnection,
   testSupabaseEdgeConnection,
 } from '../utils/supabaseConfig';
+import schemaSql from '../../supabase/schema.sql?raw';
 import appAuthCode from '../../supabase/functions/app-auth/index.ts?raw';
 import teamsConfigCode from '../../supabase/functions/teams-config/index.ts?raw';
 import teamsWebhookCode from '../../supabase/functions/teams-webhook/index.ts?raw';
 import fetchSpreadsheetCode from '../../supabase/functions/fetch-spreadsheet/index.ts?raw';
+import workspaceDataCode from '../../supabase/functions/workspace-data/index.ts?raw';
 
 interface SupabaseSetupModalProps {
   isOpen: boolean;
@@ -33,48 +35,11 @@ interface SupabaseSetupModalProps {
   onConnectionChanged?: () => void;
 }
 
-const SUPABASE_SQL_SNIPPET = `create table if not exists public.auth_attempts (
-  key text primary key,
-  failures integer not null default 0,
-  lockout_strikes integer not null default 0,
-  locked_until timestamptz null,
-  last_failure_at timestamptz not null default now(),
-  window_start timestamptz not null default now()
-);
-
-create table if not exists public.app_sessions (
-  id text primary key,
-  ua_hash text not null,
-  created_at timestamptz not null default now(),
-  expires_at timestamptz not null,
-  last_activity_at timestamptz not null default now()
-);
-
-create index if not exists idx_app_sessions_expires_at
-  on public.app_sessions (expires_at);
-
-create table if not exists public.teams_settings (
-  id text primary key default 'default',
-  enabled boolean not null default false,
-  webhook_url_juan text not null default '',
-  webhook_url_bosch text not null default '',
-  webhook_url_general text not null default '',
-  compatibility_mode text not null default 'auto',
-  default_vendedor text not null default '',
-  updated_at timestamptz not null default now()
-);
-
-alter table public.auth_attempts enable row level security;
-alter table public.app_sessions enable row level security;
-alter table public.teams_settings enable row level security;
-
-revoke all on table public.auth_attempts from anon, authenticated;
-revoke all on table public.app_sessions from anon, authenticated;
-revoke all on table public.teams_settings from anon, authenticated;`;
+const SUPABASE_SQL_SNIPPET = schemaSql;
 
 const SUPABASE_DEPLOY_SNIPPET = `npx supabase login
 npx supabase link --project-ref TU_PROJECT_REF
-npx supabase functions deploy app-auth teams-config teams-webhook fetch-spreadsheet`;
+npx supabase functions deploy app-auth teams-config teams-webhook fetch-spreadsheet workspace-data`;
 
 const SELF_CONTAINED_FUNCTIONS: Array<{
   name: string;
@@ -85,13 +50,13 @@ const SELF_CONTAINED_FUNCTIONS: Array<{
   {
     name: 'app-auth',
     title: '1. app-auth',
-    description: 'Inicio de sesión seguro, límite de 5 intentos y sesiones en Supabase.',
+    description: 'Inicio de sesión, usuarios independientes, límite de 5 intentos y sesiones.',
     code: appAuthCode,
   },
   {
     name: 'teams-config',
     title: '2. teams-config',
-    description: 'Guarda y lee los webhooks de Bosch y Juan Construye protegidos en Postgres.',
+    description: 'Guarda y lee los webhooks de Bosch y Juan Construye por usuario en Postgres.',
     code: teamsConfigCode,
   },
   {
@@ -105,6 +70,12 @@ const SELF_CONTAINED_FUNCTIONS: Array<{
     title: '4. fetch-spreadsheet',
     description: 'Descarga planillas desde Google Sheets, OneDrive, SharePoint y Dropbox.',
     code: fetchSpreadsheetCode,
+  },
+  {
+    name: 'workspace-data',
+    title: '5. workspace-data',
+    description: 'Guarda y aísla los contactos, estados de envío y plantillas de cada usuario.',
+    code: workspaceDataCode,
   },
 ];
 
@@ -380,7 +351,7 @@ export const SupabaseSetupModal: React.FC<SupabaseSetupModalProps> = ({
                 <p className="text-slate-600 leading-relaxed">
                   En tu panel de Supabase ve a <strong>Edge Functions</strong> →{' '}
                   <strong>Deploy a new function</strong> → <strong>Via Editor</strong>. Crea estas{' '}
-                  <strong>4 funciones</strong> usando exactamente el nombre indicado y pega su código autocontenido (no necesitas crear carpetas adicionales):
+                  <strong>5 funciones</strong> usando exactamente el nombre indicado y pega su código autocontenido (no necesitas crear carpetas adicionales):
                 </p>
 
                 <div className="space-y-2">

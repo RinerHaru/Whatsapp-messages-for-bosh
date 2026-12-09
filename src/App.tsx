@@ -1,5 +1,14 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Database, LogOut, ShieldCheck } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  Cloud,
+  Database,
+  Loader2,
+  LogOut,
+  ShieldCheck,
+  Users,
+} from 'lucide-react';
 import { StatsCards } from './components/StatsCards';
 import { DataImporter } from './components/DataImporter';
 import { TemplateEditor } from './components/TemplateEditor';
@@ -9,6 +18,7 @@ import { AddContactModal } from './components/AddContactModal';
 import { TeamsWebhookPanel } from './components/TeamsWebhookPanel';
 import { LoginScreen } from './components/LoginScreen';
 import { SupabaseSetupModal } from './components/SupabaseSetupModal';
+import { UsersManagementModal } from './components/UsersManagementModal';
 import {
   Contact,
   ColumnMapping,
@@ -30,15 +40,42 @@ import {
   hasAnyTeamsWebhookConfigured,
 } from './utils/teamsWebhookClient';
 import {
+  AuthenticatedUser,
+  getCurrentUser,
   logoutSession,
   registerUnauthorizedHandler,
 } from './utils/authClient';
 import { hasSupabaseConnection } from './utils/supabaseConfig';
+import {
+  loadUserWorkspace,
+  saveUserWorkspace,
+  UserWorkspaceData,
+} from './utils/workspaceClient';
+
+const DEFAULT_HEADERS = ['Nombre', 'Telefono', 'Pedido', 'Fecha', 'Detalle'];
+const DEFAULT_MAPPING: ColumnMapping = {
+  nombreCol: 'Nombre',
+  telefonoCol: 'Telefono',
+  pedidoCol: 'Pedido',
+};
+const DEFAULT_TEMPLATE_CONFIG: TemplateConfig = {
+  template: DEFAULT_TEMPLATE,
+  defaultCountryCode: 'auto',
+  empresa: 'Juan Construye',
+  horario: 'Lunes a Viernes de 09:00 a 19:00 hs',
+  tienda: 'Local Central (Av. Corrientes 1234)',
+};
 
 export default function App() {
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
+  const [currentUser, setCurrentUser] = useState<AuthenticatedUser | null>(null);
   const [loginNotice, setLoginNotice] = useState<string | null>(null);
   const [idleTimeoutMs, setIdleTimeoutMs] = useState<number>(30 * 60 * 1000);
+  const [isUsersModalOpen, setIsUsersModalOpen] = useState(false);
+  const [workspaceSyncStatus, setWorkspaceSyncStatus] = useState<
+    'idle' | 'saving' | 'saved' | 'error'
+  >('idle');
+  const [workspaceSyncError, setWorkspaceSyncError] = useState<string | null>(null);
 
   // Contactos mantenidos vacíos hasta iniciar sesión correctamente
   const [contacts, setContacts] = useState<Contact[]>([]);
@@ -90,48 +127,193 @@ export default function App() {
   const [teamsConfig, setTeamsConfig] = useState<TeamsWebhookConfig>(DEFAULT_TEAMS_CONFIG);
   const [teamsStatuses, setTeamsStatuses] = useState<Record<string, TeamsDispatchInfo>>({});
 
+  // Control de sincronización automática por usuario
+  const isWorkspaceHydratedRef = useRef<boolean>(false);
+  const skipNextSaveEffectRef = useRef<boolean>(false);
+  const isDirtyRef = useRef<boolean>(false);
+  const saveTimerRef = useRef<number | null>(null);
+  const latestWorkspaceRef = useRef<UserWorkspaceData>({
+    contacts: [],
+    headers: DEFAULT_HEADERS,
+    columnMapping: DEFAULT_MAPPING,
+    templateConfig: DEFAULT_TEMPLATE_CONFIG,
+    teamsStatuses: {},
+    importMode: 'append',
+    selectedContactId: null,
+    isSampleData: true,
+    rawCsvText: '',
+  });
+
+  latestWorkspaceRef.current = {
+    contacts,
+    headers,
+    columnMapping: currentMapping,
+    templateConfig,
+    teamsStatuses,
+    importMode,
+    selectedContactId: selectedContactId || null,
+    isSampleData,
+    rawCsvText,
+  };
+
   const clearSensitiveWorkspaceState = useCallback(() => {
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    isWorkspaceHydratedRef.current = false;
+    skipNextSaveEffectRef.current = false;
+    isDirtyRef.current = false;
+
+    setCurrentUser(null);
     setContacts([]);
+    setHeaders(DEFAULT_HEADERS);
+    setCurrentMapping(DEFAULT_MAPPING);
+    setTemplateConfig(DEFAULT_TEMPLATE_CONFIG);
+    setImportMode('append');
     setIsSampleData(true);
     setRawCsvText('');
     setSelectedContactId(undefined);
     setTeamsConfig(DEFAULT_TEAMS_CONFIG);
     setTeamsStatuses({});
+    setWorkspaceSyncStatus('idle');
+    setWorkspaceSyncError(null);
     setIsAddContactOpen(false);
     setIsExportOpen(false);
+    setIsUsersModalOpen(false);
+  }, []);
+
+  const flushWorkspaceSave = useCallback(async () => {
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    if (!isDirtyRef.current) return;
+
+    isDirtyRef.current = false;
+    setWorkspaceSyncStatus('saving');
+    setWorkspaceSyncError(null);
+    try {
+      await saveUserWorkspace(latestWorkspaceRef.current);
+      setWorkspaceSyncStatus('saved');
+    } catch (err) {
+      isDirtyRef.current = true;
+      setWorkspaceSyncStatus('error');
+      setWorkspaceSyncError(
+        err instanceof Error
+          ? err.message
+          : 'No se pudieron guardar los contactos.'
+      );
+    }
   }, []);
 
   const handleLogout = useCallback(
-    (reason?: string) => {
+    async (reason?: string) => {
+      await flushWorkspaceSave();
       void logoutSession();
       clearSensitiveWorkspaceState();
       setIsAuthenticated(false);
       setLoginNotice(reason || null);
     },
-    [clearSensitiveWorkspaceState]
+    [clearSensitiveWorkspaceState, flushWorkspaceSave]
   );
 
-  const handleLoginSuccess = useCallback(
-    async (meta: { expiresAt?: number; idleTimeoutMs?: number }) => {
+  const hydrateWorkspaceForCurrentUser = useCallback(async () => {
+    isWorkspaceHydratedRef.current = false;
+    isDirtyRef.current = false;
+    skipNextSaveEffectRef.current = true;
+
+    const [wsOutcome, teamsOutcome] = await Promise.allSettled([
+      loadUserWorkspace(),
+      loadProtectedTeamsConfig(),
+    ]);
+
+    if (teamsOutcome.status === 'fulfilled') {
+      setTeamsConfig(teamsOutcome.value.config);
+    } else {
+      setTeamsConfig(loadTeamsConfig());
+    }
+
+    if (wsOutcome.status === 'fulfilled') {
+      const { found, workspace } = wsOutcome.value;
+      if (found && workspace) {
+        const loadedContacts = Array.isArray(workspace.contacts) ? workspace.contacts : [];
+        const loadedHeaders =
+          Array.isArray(workspace.headers) && workspace.headers.length > 0
+            ? workspace.headers
+            : DEFAULT_HEADERS;
+        const loadedMapping: ColumnMapping = {
+          ...DEFAULT_MAPPING,
+          ...(workspace.columnMapping || {}),
+        };
+        const loadedTemplate: TemplateConfig = {
+          ...DEFAULT_TEMPLATE_CONFIG,
+          ...(workspace.templateConfig || {}),
+        };
+
+        setContacts(loadedContacts);
+        setHeaders(loadedHeaders);
+        setCurrentMapping(loadedMapping);
+        setTemplateConfig(loadedTemplate);
+        setTeamsStatuses(workspace.teamsStatuses || {});
+        setImportMode(workspace.importMode === 'replace' ? 'replace' : 'append');
+        setIsSampleData(Boolean(workspace.isSampleData));
+        setRawCsvText(typeof workspace.rawCsvText === 'string' ? workspace.rawCsvText : '');
+        setSelectedContactId(workspace.selectedContactId || loadedContacts[0]?.id);
+        setWorkspaceSyncStatus('saved');
+        setWorkspaceSyncError(null);
+      } else {
+        const samples = getSampleContacts();
+        setContacts(samples);
+        setHeaders(DEFAULT_HEADERS);
+        setCurrentMapping(DEFAULT_MAPPING);
+        setTemplateConfig(DEFAULT_TEMPLATE_CONFIG);
+        setTeamsStatuses({});
+        setImportMode('append');
+        setIsSampleData(true);
+        setRawCsvText(SAMPLE_CSV_CONTENT);
+        setSelectedContactId(samples[0]?.id);
+        setWorkspaceSyncStatus('idle');
+        setWorkspaceSyncError(null);
+      }
+    } else {
       const samples = getSampleContacts();
       setContacts(samples);
+      setHeaders(DEFAULT_HEADERS);
+      setCurrentMapping(DEFAULT_MAPPING);
+      setTemplateConfig(DEFAULT_TEMPLATE_CONFIG);
+      setTeamsStatuses({});
+      setImportMode('append');
       setIsSampleData(true);
       setRawCsvText(SAMPLE_CSV_CONTENT);
       setSelectedContactId(samples[0]?.id);
+      setWorkspaceSyncStatus('error');
+      setWorkspaceSyncError(
+        wsOutcome.reason instanceof Error
+          ? wsOutcome.reason.message
+          : 'No se pudo cargar la lista guardada.'
+      );
+    }
+
+    isWorkspaceHydratedRef.current = true;
+  }, []);
+
+  const handleLoginSuccess = useCallback(
+    async (meta: {
+      expiresAt?: number;
+      idleTimeoutMs?: number;
+      user?: AuthenticatedUser;
+    }) => {
       setSupabaseConnected(hasSupabaseConnection());
-      try {
-        const loaded = await loadProtectedTeamsConfig();
-        setTeamsConfig(loaded.config);
-      } catch {
-        setTeamsConfig(loadTeamsConfig());
-      }
+      setCurrentUser(meta.user || getCurrentUser());
+      await hydrateWorkspaceForCurrentUser();
       if (meta.idleTimeoutMs && meta.idleTimeoutMs > 60_000) {
         setIdleTimeoutMs(meta.idleTimeoutMs);
       }
       setLoginNotice(null);
       setIsAuthenticated(true);
     },
-    []
+    [hydrateWorkspaceForCurrentUser]
   );
 
   useEffect(() => {
@@ -143,6 +325,49 @@ export default function App() {
     return () => registerUnauthorizedHandler(null);
   }, [clearSensitiveWorkspaceState]);
 
+  // Guardado automático con debounce cada vez que cambia la lista, estado de envíos o configuración
+  useEffect(() => {
+    if (!isAuthenticated || !isWorkspaceHydratedRef.current) return;
+    if (skipNextSaveEffectRef.current) {
+      skipNextSaveEffectRef.current = false;
+      return;
+    }
+
+    isDirtyRef.current = true;
+    setWorkspaceSyncStatus('saving');
+
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+    }
+    saveTimerRef.current = window.setTimeout(() => {
+      void flushWorkspaceSave();
+    }, 400);
+  }, [
+    isAuthenticated,
+    contacts,
+    headers,
+    currentMapping,
+    templateConfig,
+    teamsStatuses,
+    importMode,
+    selectedContactId,
+    isSampleData,
+    rawCsvText,
+    flushWorkspaceSave,
+  ]);
+
+  // Guardar inmediatamente si el usuario cambia de pestaña o minimiza la ventana
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden' && isDirtyRef.current) {
+        void flushWorkspaceSave();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
+  }, [isAuthenticated, flushWorkspaceSave]);
+
   // Cierre automático por inactividad cuando la sesión está activa
   useEffect(() => {
     if (!isAuthenticated) return;
@@ -153,7 +378,7 @@ export default function App() {
         window.clearTimeout(idleTimer);
       }
       idleTimer = window.setTimeout(() => {
-        handleLogout('Tu sesión se cerró automáticamente por inactividad.');
+        void handleLogout('Tu sesión se cerró automáticamente por inactividad.');
       }, idleTimeoutMs);
     };
 
@@ -508,33 +733,86 @@ export default function App() {
     <div className="min-h-screen bg-slate-50 text-slate-800 flex flex-col font-sans antialiased">
       {/* Contenido Principal */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
-        <div className="flex flex-wrap items-center justify-end gap-3 text-xs text-slate-500">
-          <button
-            type="button"
-            onClick={() => setIsSupabaseModalOpen(true)}
-            className={`inline-flex items-center gap-1.5 font-medium transition-colors cursor-pointer ${
-              supabaseConnected
-                ? 'text-emerald-700 hover:text-emerald-800'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Database className="w-3.5 h-3.5" />
-            <span>{supabaseConnected ? 'Supabase activo' : 'Conectar Supabase'}</span>
-          </button>
-          <span aria-hidden="true">·</span>
-          <span className="inline-flex items-center gap-1.5">
-            <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-            <span>Sesión protegida</span>
-          </span>
-          <span aria-hidden="true">·</span>
-          <button
-            type="button"
-            onClick={() => handleLogout()}
-            className="inline-flex items-center gap-1.5 text-slate-600 hover:text-rose-700 font-medium transition-colors cursor-pointer"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            <span>Cerrar sesión</span>
-          </button>
+        <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500">
+          <div className="flex flex-wrap items-center gap-2.5">
+            {workspaceSyncStatus === 'saving' && (
+              <span className="inline-flex items-center gap-1.5 text-slate-600 font-medium">
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-600" />
+                <span>Guardando contactos y estados...</span>
+              </span>
+            )}
+            {workspaceSyncStatus === 'saved' && (
+              <span className="inline-flex items-center gap-1.5 text-emerald-700 font-medium">
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                <span>Lista y estados guardados por usuario</span>
+              </span>
+            )}
+            {workspaceSyncStatus === 'idle' && (
+              <span className="inline-flex items-center gap-1.5 text-slate-500">
+                <Cloud className="w-3.5 h-3.5 text-slate-400" />
+                <span>Espacio privado activo</span>
+              </span>
+            )}
+            {workspaceSyncStatus === 'error' && (
+              <button
+                type="button"
+                onClick={() => void flushWorkspaceSave()}
+                title={workspaceSyncError || undefined}
+                className="inline-flex items-center gap-1.5 text-rose-700 hover:text-rose-800 font-medium cursor-pointer"
+              >
+                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  {workspaceSyncError || 'Error al guardar'} · Reintentar
+                </span>
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-end gap-3 ml-auto">
+            {currentUser?.role === 'admin' && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setIsUsersModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 text-slate-600 hover:text-slate-900 font-medium transition-colors cursor-pointer"
+                >
+                  <Users className="w-3.5 h-3.5" />
+                  <span>Usuarios</span>
+                </button>
+                <span aria-hidden="true">·</span>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={() => setIsSupabaseModalOpen(true)}
+              className={`inline-flex items-center gap-1.5 font-medium transition-colors cursor-pointer ${
+                supabaseConnected
+                  ? 'text-emerald-700 hover:text-emerald-800'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Database className="w-3.5 h-3.5" />
+              <span>{supabaseConnected ? 'Supabase activo' : 'Conectar Supabase'}</span>
+            </button>
+            <span aria-hidden="true">·</span>
+            <span className="inline-flex items-center gap-1.5">
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+              <span>
+                {currentUser?.username
+                  ? `Usuario: ${currentUser.username}`
+                  : 'Sesión protegida'}
+              </span>
+            </span>
+            <span aria-hidden="true">·</span>
+            <button
+              type="button"
+              onClick={() => void handleLogout()}
+              className="inline-flex items-center gap-1.5 text-slate-600 hover:text-rose-700 font-medium transition-colors cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Cerrar sesión</span>
+            </button>
+          </div>
         </div>
 
         {/* Métricas y Resumen */}
@@ -626,6 +904,12 @@ export default function App() {
             }
           }
         }}
+      />
+
+      <UsersManagementModal
+        isOpen={isUsersModalOpen}
+        onClose={() => setIsUsersModalOpen(false)}
+        currentUsername={currentUser?.username}
       />
     </div>
   );

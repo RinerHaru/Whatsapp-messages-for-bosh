@@ -1,6 +1,7 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { createClient, SupabaseClient } from 'npm:@supabase/supabase-js@2';
 
+const PRIMARY_ADMIN_ID = 'primary_admin';
 const SESSION_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 
 const ALLOWED_MICROSOFT_HOST_SUFFIXES = [
@@ -138,7 +139,7 @@ async function signSessionId(sessionId: string): Promise<string> {
 async function verifyAppSession(
   req: Request,
   admin: SupabaseClient
-): Promise<{ valid: boolean; sessionId?: string }> {
+): Promise<{ valid: boolean; sessionId?: string; userId?: string }> {
   const rawToken = (req.headers.get('x-app-session') || '').trim();
   const dotIdx = rawToken.indexOf('.');
   if (!rawToken || dotIdx <= 0 || dotIdx === rawToken.length - 1) return { valid: false };
@@ -154,7 +155,7 @@ async function verifyAppSession(
 
   const { data: row, error } = await admin
     .from('app_sessions')
-    .select('id, ua_hash, expires_at, last_activity_at')
+    .select('id, user_id, ua_hash, expires_at, last_activity_at')
     .eq('id', sessionId)
     .maybeSingle();
 
@@ -175,12 +176,25 @@ async function verifyAppSession(
     return { valid: false };
   }
 
+  const userId = typeof row.user_id === 'string' && row.user_id ? row.user_id : PRIMARY_ADMIN_ID;
+  if (userId !== PRIMARY_ADMIN_ID) {
+    const { data: userRow } = await admin
+      .from('app_users')
+      .select('active')
+      .eq('id', userId)
+      .maybeSingle();
+    if (!userRow || !userRow.active) {
+      await admin.from('app_sessions').delete().eq('id', sessionId);
+      return { valid: false };
+    }
+  }
+
   await admin
     .from('app_sessions')
     .update({ last_activity_at: new Date(now).toISOString() })
     .eq('id', sessionId);
 
-  return { valid: true, sessionId };
+  return { valid: true, sessionId, userId };
 }
 
 function validateOptionalWebhookUrl(raw: unknown, label: string): string {
@@ -229,7 +243,7 @@ Deno.serve(async (req) => {
   try {
     const admin = getSupabaseAdmin();
     const session = await verifyAppSession(req, admin);
-    if (!session.valid) {
+    if (!session.valid || !session.userId) {
       return jsonResponse(
         req,
         { success: false, error: 'Debes iniciar sesión para acceder a esta configuración.' },
@@ -237,6 +251,7 @@ Deno.serve(async (req) => {
       );
     }
 
+    const settingsKey = session.userId === PRIMARY_ADMIN_ID ? 'default' : session.userId;
     const body = await req.json().catch(() => ({}));
     const action = typeof body.action === 'string' ? body.action : 'get';
 
@@ -244,7 +259,7 @@ Deno.serve(async (req) => {
       const { data, error } = await admin
         .from('teams_settings')
         .select('*')
-        .eq('id', 'default')
+        .eq('id', settingsKey)
         .maybeSingle();
 
       if (error) {
@@ -286,7 +301,7 @@ Deno.serve(async (req) => {
       const enabled = Boolean(cfg.enabled);
 
       const { error } = await admin.from('teams_settings').upsert({
-        id: 'default',
+        id: settingsKey,
         enabled,
         webhook_url_juan: webhookUrlJuan,
         webhook_url_bosch: webhookUrlBosch,

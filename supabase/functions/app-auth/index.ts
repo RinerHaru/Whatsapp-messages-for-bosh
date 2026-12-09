@@ -6,6 +6,7 @@ const DEFAULT_USER_PBKDF2 =
 const DEFAULT_PASS_PBKDF2 =
   '0de50424c86da4c83ade432a64e8ed30:7f83ab280a5182fbb46b2a54d656001e42f8d70b966fdc4c74fa785db457509b';
 
+const PRIMARY_ADMIN_ID = 'primary_admin';
 const MAX_LOGIN_ATTEMPTS = 5;
 const BASE_LOCKOUT_MS = 15 * 60 * 1000;
 const ESCALATED_LOCKOUT_MS = 30 * 60 * 1000;
@@ -90,6 +91,12 @@ function hexToBytes(hex: string): Uint8Array {
   return bytes;
 }
 
+function bytesToHex(bytes: Uint8Array): string {
+  return Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
 function bytesToBase64Url(bytes: Uint8Array): string {
   let binary = '';
   for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
@@ -107,9 +114,7 @@ async function sha256Hex(input: string): Promise<string> {
   const digest = new Uint8Array(
     await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input))
   );
-  return Array.from(digest)
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
+  return bytesToHex(digest);
 }
 
 async function timingSafeSha256Compare(input: string, expected: string): Promise<boolean> {
@@ -119,6 +124,24 @@ async function timingSafeSha256Compare(input: string, expected: string): Promise
     crypto.subtle.digest('SHA-256', enc.encode(expected)),
   ]);
   return timingSafeEqualBytes(new Uint8Array(a), new Uint8Array(b));
+}
+
+async function hashPasswordPbkdf2(password: string): Promise<string> {
+  const salt = new Uint8Array(16);
+  crypto.getRandomValues(salt);
+  const keyMaterial = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(password),
+    'PBKDF2',
+    false,
+    ['deriveBits']
+  );
+  const derivedBits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt, iterations: 100000, hash: 'SHA-256' },
+    keyMaterial,
+    256
+  );
+  return `${bytesToHex(salt)}:${bytesToHex(new Uint8Array(derivedBits))}`;
 }
 
 async function verifyPbkdf2Digest(input: string, storedRecord: string): Promise<boolean> {
@@ -139,7 +162,13 @@ async function verifyPbkdf2Digest(input: string, storedRecord: string): Promise<
   return timingSafeEqualBytes(new Uint8Array(derivedBits), hexToBytes(expectedHex));
 }
 
-async function verifyCredentialsCaseSensitive(username: string, password: string): Promise<boolean> {
+async function isPrimaryAdminUsername(username: string): Promise<boolean> {
+  const envUser = Deno.env.get('APP_AUTH_USERNAME');
+  if (envUser) return timingSafeSha256Compare(username, envUser);
+  return verifyPbkdf2Digest(username, DEFAULT_USER_PBKDF2);
+}
+
+async function verifyPrimaryAdminCredentials(username: string, password: string): Promise<boolean> {
   const envUser = Deno.env.get('APP_AUTH_USERNAME');
   const envPass = Deno.env.get('APP_AUTH_PASSWORD');
   if (envUser && envPass) {
@@ -191,16 +220,22 @@ async function getUserAgentHash(req: Request): Promise<string> {
   return sha256Hex(`ua:${ua}`);
 }
 
-function generateRandomSessionId(): string {
+function generateRandomId(prefix = ''): string {
   const bytes = new Uint8Array(24);
   crypto.getRandomValues(bytes);
-  return bytesToBase64Url(bytes);
+  return prefix ? `${prefix}${bytesToBase64Url(bytes)}` : bytesToBase64Url(bytes);
 }
 
 async function verifyAppSession(
   req: Request,
   admin: SupabaseClient
-): Promise<{ valid: boolean; sessionId?: string; expiresAt?: number }> {
+): Promise<{
+  valid: boolean;
+  sessionId?: string;
+  userId?: string;
+  userRole?: 'admin' | 'user';
+  expiresAt?: number;
+}> {
   const rawToken = (req.headers.get('x-app-session') || '').trim();
   const dotIdx = rawToken.indexOf('.');
   if (!rawToken || dotIdx <= 0 || dotIdx === rawToken.length - 1) return { valid: false };
@@ -216,7 +251,7 @@ async function verifyAppSession(
 
   const { data: row, error } = await admin
     .from('app_sessions')
-    .select('id, ua_hash, expires_at, last_activity_at')
+    .select('id, user_id, user_role, ua_hash, expires_at, last_activity_at')
     .eq('id', sessionId)
     .maybeSingle();
 
@@ -236,12 +271,28 @@ async function verifyAppSession(
     return { valid: false };
   }
 
+  const userId = typeof row.user_id === 'string' && row.user_id ? row.user_id : PRIMARY_ADMIN_ID;
+  let userRole: 'admin' | 'user' = row.user_role === 'admin' ? 'admin' : 'user';
+
+  if (userId !== PRIMARY_ADMIN_ID) {
+    const { data: userRow } = await admin
+      .from('app_users')
+      .select('active, role')
+      .eq('id', userId)
+      .maybeSingle();
+    if (!userRow || !userRow.active) {
+      await admin.from('app_sessions').delete().eq('id', sessionId);
+      return { valid: false };
+    }
+    userRole = userRow.role === 'admin' ? 'admin' : 'user';
+  }
+
   await admin
     .from('app_sessions')
     .update({ last_activity_at: new Date(now).toISOString() })
     .eq('id', sessionId);
 
-  return { valid: true, sessionId, expiresAt: expiresAtMs };
+  return { valid: true, sessionId, userId, userRole, expiresAt: expiresAtMs };
 }
 
 function sleep(ms: number): Promise<void> {
@@ -275,6 +326,7 @@ Deno.serve(async (req) => {
         authenticated: true,
         expiresAt: check.expiresAt,
         idleTimeoutMs: SESSION_IDLE_TIMEOUT_MS,
+        user: { id: check.userId, role: check.userRole },
       });
     }
 
@@ -284,6 +336,187 @@ Deno.serve(async (req) => {
         await admin.from('app_sessions').delete().eq('id', check.sessionId);
       }
       return jsonResponse(req, { success: true });
+    }
+
+    // Acciones de administración de usuarios (solo rol admin)
+    if (
+      action === 'list_users' ||
+      action === 'create_user' ||
+      action === 'toggle_user' ||
+      action === 'update_password' ||
+      action === 'delete_user'
+    ) {
+      const session = await verifyAppSession(req, admin);
+      if (!session.valid) {
+        return jsonResponse(req, { success: false, error: 'Sesión inválida o expirada.' }, 401);
+      }
+      if (session.userRole !== 'admin') {
+        return jsonResponse(
+          req,
+          { success: false, error: 'Solo un administrador puede gestionar usuarios.' },
+          403
+        );
+      }
+
+      if (action === 'list_users') {
+        const { data, error } = await admin
+          .from('app_users')
+          .select('id, username, role, active, created_at')
+          .order('created_at', { ascending: true });
+
+        if (error) {
+          return jsonResponse(
+            req,
+            {
+              success: false,
+              error:
+                error.code === '42P01'
+                  ? 'Falta actualizar el SQL en Supabase (tabla app_users). Ejecuta el Paso 1 en SQL Editor.'
+                  : 'No se pudo cargar la lista de usuarios.',
+            },
+            500
+          );
+        }
+
+        return jsonResponse(req, { success: true, users: data || [] });
+      }
+
+      if (action === 'create_user') {
+        const rawUsername = typeof body.username === 'string' ? body.username.trim() : '';
+        const rawPassword = typeof body.password === 'string' ? body.password : '';
+        const role = body.role === 'admin' ? 'admin' : 'user';
+
+        if (!rawUsername || rawUsername.length < 3 || rawUsername.length > 64) {
+          return jsonResponse(
+            req,
+            { success: false, error: 'El nombre de usuario debe tener entre 3 y 64 caracteres.' },
+            400
+          );
+        }
+        if (/[\u0000-\u001F\u007F]/.test(rawUsername) || /\s/.test(rawUsername)) {
+          return jsonResponse(
+            req,
+            { success: false, error: 'El usuario no puede contener espacios ni caracteres de control.' },
+            400
+          );
+        }
+        if (!rawPassword || rawPassword.length < 8 || rawPassword.length > 256) {
+          return jsonResponse(
+            req,
+            { success: false, error: 'La contraseña debe tener al menos 8 caracteres.' },
+            400
+          );
+        }
+
+        if (await isPrimaryAdminUsername(rawUsername)) {
+          return jsonResponse(
+            req,
+            { success: false, error: 'Ese nombre de usuario está reservado para el administrador principal.' },
+            409
+          );
+        }
+
+        const { data: existing } = await admin
+          .from('app_users')
+          .select('id')
+          .eq('username', rawUsername)
+          .maybeSingle();
+
+        if (existing) {
+          return jsonResponse(
+            req,
+            { success: false, error: 'Ya existe un usuario con ese nombre exacto.' },
+            409
+          );
+        }
+
+        const passwordHash = await hashPasswordPbkdf2(rawPassword);
+        const newId = generateRandomId('usr_');
+
+        const { data: created, error } = await admin
+          .from('app_users')
+          .insert({
+            id: newId,
+            username: rawUsername,
+            password_hash: passwordHash,
+            role,
+            active: true,
+          })
+          .select('id, username, role, active, created_at')
+          .single();
+
+        if (error) {
+          return jsonResponse(
+            req,
+            {
+              success: false,
+              error:
+                error.code === '42P01'
+                  ? 'Falta ejecutar el SQL actualizado en Supabase (tabla app_users).'
+                  : 'No se pudo crear el usuario.',
+            },
+            500
+          );
+        }
+
+        return jsonResponse(req, { success: true, user: created });
+      }
+
+      const targetUserId = typeof body.userId === 'string' ? body.userId.trim() : '';
+      if (!targetUserId || targetUserId === PRIMARY_ADMIN_ID) {
+        return jsonResponse(
+          req,
+          { success: false, error: 'Usuario objetivo inválido o protegido.' },
+          400
+        );
+      }
+
+      if (action === 'toggle_user') {
+        const active = Boolean(body.active);
+        const { error } = await admin
+          .from('app_users')
+          .update({ active })
+          .eq('id', targetUserId);
+        if (error) {
+          return jsonResponse(req, { success: false, error: 'No se pudo actualizar el estado del usuario.' }, 500);
+        }
+        if (!active) {
+          await admin.from('app_sessions').delete().eq('user_id', targetUserId);
+        }
+        return jsonResponse(req, { success: true });
+      }
+
+      if (action === 'update_password') {
+        const newPassword = typeof body.password === 'string' ? body.password : '';
+        if (!newPassword || newPassword.length < 8 || newPassword.length > 256) {
+          return jsonResponse(
+            req,
+            { success: false, error: 'La nueva contraseña debe tener al menos 8 caracteres.' },
+            400
+          );
+        }
+        const passwordHash = await hashPasswordPbkdf2(newPassword);
+        const { error } = await admin
+          .from('app_users')
+          .update({ password_hash: passwordHash })
+          .eq('id', targetUserId);
+        if (error) {
+          return jsonResponse(req, { success: false, error: 'No se pudo actualizar la contraseña.' }, 500);
+        }
+        await admin.from('app_sessions').delete().eq('user_id', targetUserId);
+        return jsonResponse(req, { success: true });
+      }
+
+      if (action === 'delete_user') {
+        await admin.from('app_sessions').delete().eq('user_id', targetUserId);
+        await admin.from('user_workspaces').delete().eq('user_id', targetUserId);
+        await admin.from('teams_settings').delete().eq('id', targetUserId);
+        const { error } = await admin.from('app_users').delete().eq('id', targetUserId);
+        if (error) {
+          return jsonResponse(req, { success: false, error: 'No se pudo eliminar el usuario.' }, 500);
+        }
+        return jsonResponse(req, { success: true });
+      }
     }
 
     if (action !== 'login') {
@@ -330,18 +563,55 @@ Deno.serve(async (req) => {
       return jsonResponse(req, { success: false, error: 'Ingresa usuario y contraseña válidos.' }, 400);
     }
 
-    const isValid = await verifyCredentialsCaseSensitive(username, password);
+    // Verificar en paralelo administrador principal y tabla app_users (tiempos constantes)
+    const { data: dbUser } = await admin
+      .from('app_users')
+      .select('id, username, password_hash, role, active')
+      .eq('username', username)
+      .maybeSingle();
 
-    if (isValid) {
+    const [isPrimaryValid, isDbPassValid] = await Promise.all([
+      verifyPrimaryAdminCredentials(username, password),
+      dbUser?.password_hash
+        ? verifyPbkdf2Digest(password, dbUser.password_hash)
+        : verifyPbkdf2Digest(password, DEFAULT_PASS_PBKDF2).then(() => false),
+    ]);
+
+    let authenticatedUser: { id: string; username: string; role: 'admin' | 'user' } | null = null;
+
+    if (isPrimaryValid) {
+      authenticatedUser = {
+        id: PRIMARY_ADMIN_ID,
+        username,
+        role: 'admin',
+      };
+    } else if (dbUser && isDbPassValid) {
+      if (!dbUser.active) {
+        return jsonResponse(
+          req,
+          { success: false, error: 'Esta cuenta está deshabilitada. Contacta al administrador.' },
+          403
+        );
+      }
+      authenticatedUser = {
+        id: dbUser.id,
+        username: dbUser.username,
+        role: dbUser.role === 'admin' ? 'admin' : 'user',
+      };
+    }
+
+    if (authenticatedUser) {
       await admin.from('auth_attempts').delete().in('key', [ipKey, globalKey]);
       await admin.from('app_sessions').delete().lt('expires_at', new Date(now).toISOString());
 
-      const sessionId = generateRandomSessionId();
+      const sessionId = generateRandomId();
       const expiresAtMs = now + SESSION_TTL_MS;
       const uaHash = await getUserAgentHash(req);
 
       const { error: insertErr } = await admin.from('app_sessions').insert({
         id: sessionId,
+        user_id: authenticatedUser.id,
+        user_role: authenticatedUser.role,
         ua_hash: uaHash,
         created_at: new Date(now).toISOString(),
         expires_at: new Date(expiresAtMs).toISOString(),
@@ -349,7 +619,17 @@ Deno.serve(async (req) => {
       });
 
       if (insertErr) {
-        return jsonResponse(req, { success: false, error: 'No se pudo inicializar la sesión segura.' }, 500);
+        return jsonResponse(
+          req,
+          {
+            success: false,
+            error:
+              insertErr.code === '42703'
+                ? 'Falta actualizar el SQL en Supabase (Paso 1) para habilitar sesiones por usuario.'
+                : 'No se pudo inicializar la sesión segura.',
+          },
+          500
+        );
       }
 
       const sig = await signSessionId(sessionId);
@@ -358,6 +638,7 @@ Deno.serve(async (req) => {
         token: `${sessionId}.${sig}`,
         expiresAt: expiresAtMs,
         idleTimeoutMs: SESSION_IDLE_TIMEOUT_MS,
+        user: authenticatedUser,
       });
     }
 

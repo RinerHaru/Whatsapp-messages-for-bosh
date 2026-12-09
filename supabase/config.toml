@@ -12,3 +12,6 @@ verify_jwt = false
 
 [functions.fetch-spreadsheet]
 verify_jwt = false
+
+[functions.workspace-data]
+verify_jwt = false

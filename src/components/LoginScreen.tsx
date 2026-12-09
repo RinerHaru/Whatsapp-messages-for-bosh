@@ -1,11 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import { Lock, Eye, EyeOff, AlertCircle, ShieldAlert, Loader2, Clock, Database } from 'lucide-react';
-import { loginWithCredentials, LoginResult } from '../utils/authClient';
+import { AuthenticatedUser, loginWithCredentials, LoginResult } from '../utils/authClient';
 import { SupabaseSetupModal } from './SupabaseSetupModal';
 import { getSupabaseConnection, hasSupabaseConnection } from '../utils/supabaseConfig';
 
 interface LoginScreenProps {
-  onLoginSuccess: (sessionMeta: { expiresAt?: number; idleTimeoutMs?: number }) => void | Promise<void>;
+  onLoginSuccess: (sessionMeta: {
+    expiresAt?: number;
+    idleTimeoutMs?: number;
+    user?: AuthenticatedUser;
+  }) => void | Promise<void>;
   noticeMessage?: string | null;
 }
 
@@ -89,6 +93,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
         await onLoginSuccess({
           expiresAt: result.expiresAt,
           idleTimeoutMs: result.idleTimeoutMs,
+          user: result.user,
         });
         return;
       }

@@ -46,6 +46,31 @@ export async function loadProtectedTeamsConfig(): Promise<{
   source: 'supabase' | 'local';
 }> {
   if (!hasSupabaseConnection()) {
+    try {
+      const apiRes = await fetch('/api/teams-config', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...getAuthHeaders(),
+        },
+        body: JSON.stringify({ action: 'get' }),
+      });
+
+      if (apiRes.status === 401) {
+        notifyUnauthorized();
+        throw new Error('Tu sesión expiró por seguridad. Inicia sesión nuevamente.');
+      }
+
+      if (apiRes.ok) {
+        const data = await apiRes.json().catch(() => null);
+        if (data?.success && data.config) {
+          return { config: sanitizeLoadedConfig(data.config), source: 'local' };
+        }
+      }
+    } catch {
+      // Fallback a almacenamiento local si el endpoint no existe
+    }
+
     return { config: loadTeamsConfig(), source: 'local' };
   }
 
@@ -82,6 +107,28 @@ export async function saveProtectedTeamsConfig(
   config: TeamsWebhookConfig
 ): Promise<{ savedTo: 'supabase' | 'local' }> {
   if (!hasSupabaseConnection()) {
+    try {
+      const apiRes = await fetch('/api/teams-config', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...getAuthHeaders(),
+        },
+        body: JSON.stringify({ action: 'save', config }),
+      });
+
+      if (apiRes.status === 401) {
+        notifyUnauthorized();
+        throw new Error('Tu sesión expiró por seguridad. Inicia sesión nuevamente.');
+      }
+
+      if (apiRes.ok) {
+        return { savedTo: 'local' };
+      }
+    } catch (err) {
+      if (err instanceof Error && err.message.includes('sesión')) throw err;
+    }
+
     saveTeamsConfig(config);
     return { savedTo: 'local' };
   }
