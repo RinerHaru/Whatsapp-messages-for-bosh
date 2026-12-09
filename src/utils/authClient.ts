@@ -58,6 +58,16 @@ export async function loginWithCredentials(
 
   const contentType = (res.headers.get('content-type') || '').toLowerCase();
   if (!contentType.includes('application/json')) {
+    if (res.status === 404 || res.status === 405) {
+      const isSharedStaticPreview =
+        typeof window !== 'undefined' && window.location.hostname.startsWith('ais-pre-');
+      return {
+        success: false,
+        error: isSharedStaticPreview
+          ? 'La URL compartida (ais-pre) está sirviendo solo archivos estáticos sin el servidor interno de autenticación (/api/auth/login, HTTP 404). Para iniciar sesión de forma segura, abre la vista previa de desarrollo (ais-dev) o publica la app con el servidor activo.'
+          : 'El servidor interno de autenticación (/api/auth/login) no está activo en esta dirección (HTTP 404). Abre la vista previa de desarrollo (ais-dev) o recarga el servidor.',
+      };
+    }
     return {
       success: false,
       error: `El servidor de autenticación no está disponible (HTTP ${res.status}).`,
