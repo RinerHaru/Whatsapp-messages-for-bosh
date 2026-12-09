@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { LogOut, ShieldCheck } from 'lucide-react';
 import { StatsCards } from './components/StatsCards';
 import { DataImporter } from './components/DataImporter';
 import { TemplateEditor } from './components/TemplateEditor';
@@ -6,6 +7,7 @@ import { ContactsTable } from './components/ContactsTable';
 import { StandaloneExportModal } from './components/StandaloneExportModal';
 import { AddContactModal } from './components/AddContactModal';
 import { TeamsWebhookPanel } from './components/TeamsWebhookPanel';
+import { LoginScreen } from './components/LoginScreen';
 import {
   Contact,
   ColumnMapping,
@@ -19,17 +21,24 @@ import { DEFAULT_TEMPLATE } from './utils/messageFormatter';
 import { sanitizeAndFormatPhone } from './utils/phoneFormatter';
 import { detectEmpresaFromRemito } from './utils/empresaDetector';
 import {
+  DEFAULT_TEAMS_CONFIG,
   loadTeamsConfig,
   saveTeamsConfig,
   sendContactNotificationToTeams,
   hasAnyTeamsWebhookConfigured,
 } from './utils/teamsWebhookClient';
+import {
+  logoutSession,
+  registerUnauthorizedHandler,
+} from './utils/authClient';
 
 export default function App() {
-  // Contactos inicializados con datos de muestra para que la app sea interactiva desde el primer segundo
-  const [contacts, setContacts] = useState<Contact[]>(() => {
-    return getSampleContacts();
-  });
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
+  const [loginNotice, setLoginNotice] = useState<string | null>(null);
+  const [idleTimeoutMs, setIdleTimeoutMs] = useState<number>(30 * 60 * 1000);
+
+  // Contactos mantenidos vacíos hasta iniciar sesión correctamente
+  const [contacts, setContacts] = useState<Contact[]>([]);
 
   // Modal para agregar contacto manual
   const [isAddContactOpen, setIsAddContactOpen] = useState(false);
@@ -54,7 +63,7 @@ export default function App() {
     pedidoCol: 'Pedido',
   });
 
-  const [rawCsvText, setRawCsvText] = useState<string>(SAMPLE_CSV_CONTENT);
+  const [rawCsvText, setRawCsvText] = useState<string>('');
 
   const [templateConfig, setTemplateConfig] = useState<TemplateConfig>({
     template: DEFAULT_TEMPLATE,
@@ -65,16 +74,93 @@ export default function App() {
   });
 
   const [currentFilter, setCurrentFilter] = useState<'all' | 'Pendiente' | 'Enviado' | 'invalid'>('all');
-  const [selectedContactId, setSelectedContactId] = useState<string | undefined>(
-    contacts[0]?.id
-  );
+  const [selectedContactId, setSelectedContactId] = useState<string | undefined>(undefined);
 
   // Modal de exportación
   const [isExportOpen, setIsExportOpen] = useState(false);
 
-  // Configuración y estado de envíos a Microsoft Teams Webhook
-  const [teamsConfig, setTeamsConfig] = useState<TeamsWebhookConfig>(() => loadTeamsConfig());
+  // Configuración y estado de envíos a Microsoft Teams Webhook (solo cargados tras autenticación)
+  const [teamsConfig, setTeamsConfig] = useState<TeamsWebhookConfig>(DEFAULT_TEAMS_CONFIG);
   const [teamsStatuses, setTeamsStatuses] = useState<Record<string, TeamsDispatchInfo>>({});
+
+  const clearSensitiveWorkspaceState = useCallback(() => {
+    setContacts([]);
+    setIsSampleData(true);
+    setRawCsvText('');
+    setSelectedContactId(undefined);
+    setTeamsConfig(DEFAULT_TEAMS_CONFIG);
+    setTeamsStatuses({});
+    setIsAddContactOpen(false);
+    setIsExportOpen(false);
+  }, []);
+
+  const handleLogout = useCallback(
+    (reason?: string) => {
+      void logoutSession();
+      clearSensitiveWorkspaceState();
+      setIsAuthenticated(false);
+      setLoginNotice(reason || null);
+    },
+    [clearSensitiveWorkspaceState]
+  );
+
+  const handleLoginSuccess = useCallback(
+    (meta: { expiresAt?: number; idleTimeoutMs?: number }) => {
+      const samples = getSampleContacts();
+      setContacts(samples);
+      setIsSampleData(true);
+      setRawCsvText(SAMPLE_CSV_CONTENT);
+      setSelectedContactId(samples[0]?.id);
+      setTeamsConfig(loadTeamsConfig());
+      if (meta.idleTimeoutMs && meta.idleTimeoutMs > 60_000) {
+        setIdleTimeoutMs(meta.idleTimeoutMs);
+      }
+      setLoginNotice(null);
+      setIsAuthenticated(true);
+    },
+    []
+  );
+
+  useEffect(() => {
+    registerUnauthorizedHandler((reason) => {
+      clearSensitiveWorkspaceState();
+      setIsAuthenticated(false);
+      setLoginNotice(reason || 'Tu sesión expiró por seguridad. Inicia sesión nuevamente.');
+    });
+    return () => registerUnauthorizedHandler(null);
+  }, [clearSensitiveWorkspaceState]);
+
+  // Cierre automático por inactividad cuando la sesión está activa
+  useEffect(() => {
+    if (!isAuthenticated) return;
+
+    let idleTimer: number | undefined;
+    const resetTimer = () => {
+      if (idleTimer !== undefined) {
+        window.clearTimeout(idleTimer);
+      }
+      idleTimer = window.setTimeout(() => {
+        handleLogout('Tu sesión se cerró automáticamente por inactividad.');
+      }, idleTimeoutMs);
+    };
+
+    const events: Array<keyof WindowEventMap> = [
+      'mousemove',
+      'keydown',
+      'mousedown',
+      'touchstart',
+      'scroll',
+    ];
+    events.forEach((ev) => window.addEventListener(ev, resetTimer, { passive: true }));
+    resetTimer();
+
+    return () => {
+      if (idleTimer !== undefined) {
+        window.clearTimeout(idleTimer);
+      }
+      events.forEach((ev) => window.removeEventListener(ev, resetTimer));
+    };
+  }, [isAuthenticated, idleTimeoutMs, handleLogout]);
 
   const handleChangeTeamsConfig = (newConfig: TeamsWebhookConfig) => {
     setTeamsConfig(newConfig);
@@ -390,11 +476,35 @@ export default function App() {
       h !== currentMapping.pedidoCol
   );
 
+  if (!isAuthenticated) {
+    return (
+      <LoginScreen
+        onLoginSuccess={handleLoginSuccess}
+        noticeMessage={loginNotice}
+      />
+    );
+  }
+
   return (
     <div className="min-h-screen bg-slate-50 text-slate-800 flex flex-col font-sans antialiased">
       {/* Contenido Principal */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
-        
+        <div className="flex items-center justify-end gap-3 text-xs text-slate-500">
+          <span className="inline-flex items-center gap-1.5">
+            <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+            <span>Sesión protegida</span>
+          </span>
+          <span aria-hidden="true">·</span>
+          <button
+            type="button"
+            onClick={() => handleLogout()}
+            className="inline-flex items-center gap-1.5 text-slate-600 hover:text-rose-700 font-medium transition-colors cursor-pointer"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            <span>Cerrar sesión</span>
+          </button>
+        </div>
+
         {/* Métricas y Resumen */}
         <StatsCards
           contacts={contacts}

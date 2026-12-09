@@ -1,3 +1,5 @@
+import { assertSafeExternalHttpsUrl } from './security';
+
 export type TeamsCompatibilityMode = 'auto' | 'workflows' | 'legacy';
 export type ResolvedTeamsFormat = 'workflows' | 'legacy';
 
@@ -268,6 +270,14 @@ export async function sendTeamsWebhookNotification(
   input: TeamsWebhookPayloadInput
 ): Promise<TeamsSendResult> {
   const { parsedUrl, detectedFormat } = validateAndInspectTeamsUrl(input.webhookUrl);
+
+  // Protección adicional contra DNS rebinding y direcciones internas/privadas
+  await assertSafeExternalHttpsUrl(parsedUrl.toString(), {
+    allowedHostSuffixes: ALLOWED_MICROSOFT_HOST_SUFFIXES,
+    exactAllowedHosts: ALLOWED_EXACT_MICROSOFT_HOSTS,
+    errorPrefix:
+      'La URL debe pertenecer a un webhook oficial de Microsoft Teams.',
+  });
 
   const requestedMode: TeamsCompatibilityMode =
     input.compatibilityMode === 'workflows' || input.compatibilityMode === 'legacy'

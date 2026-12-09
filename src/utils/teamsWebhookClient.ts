@@ -1,5 +1,6 @@
 import { Contact, TeamsCompatibilityMode, TeamsWebhookConfig } from '../types';
 import { detectEmpresaFromRemito } from './empresaDetector';
+import { getAuthHeaders, notifyUnauthorized } from './authClient';
 
 const TEAMS_STORAGE_KEY = 'whatsapp_notifier_teams_webhook_v1';
 
@@ -482,10 +483,19 @@ export async function postToTeamsWebhook(params: {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
+        ...getAuthHeaders(),
       },
       body: JSON.stringify(params),
     });
     backendStatus = res.status;
+
+    if (res.status === 401) {
+      notifyUnauthorized();
+      return {
+        success: false,
+        error: 'Tu sesión expiró por seguridad. Inicia sesión nuevamente.',
+      };
+    }
 
     const contentType = (res.headers.get('content-type') || '').toLowerCase();
     if (contentType.includes('application/json')) {
@@ -502,8 +512,21 @@ export async function postToTeamsWebhook(params: {
     // Continuar para diagnóstico o fallback si el backend no está disponible
   }
 
-  // Si estamos en un hosting estático sin ruta /api/teams-webhook (404/405), intentar envío directo si el endpoint soporta CORS
+  // Si estamos en un hosting estático sin ruta /api/teams-webhook (404/405), validar antes de intentar envío directo
   if (backendStatus === 404 || backendStatus === 405 || backendStatus === 0) {
+    const inspected = detectTeamsUrlType(params.webhookUrl);
+    if (inspected.kind === 'invalid' || inspected.kind === 'empty') {
+      return {
+        success: false,
+        error:
+          inspected.kind === 'invalid'
+            ? inspected.reason
+            : 'Debes configurar una URL válida de Microsoft Teams.',
+      };
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
     try {
       const { formatUsed, payload } = buildClientFallbackPayload(params);
       const directRes = await fetch(params.webhookUrl.trim(), {
@@ -512,6 +535,7 @@ export async function postToTeamsWebhook(params: {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify(payload),
+        signal: controller.signal,
       });
 
       if (directRes.ok) {
@@ -537,6 +561,8 @@ export async function postToTeamsWebhook(params: {
           ? 'La URL compartida (ais-pre) está sirviendo solo archivos estáticos sin el servidor interno (/api/teams-webhook, HTTP 404), y Microsoft Teams bloquea envíos directos desde el navegador (CORS). Para usar el webhook de Teams, abre la vista previa de desarrollo (ais-dev) o despliega la app con el servidor Node activo.'
           : 'El servidor interno (/api/teams-webhook) no está disponible en esta URL (HTTP 404) y el navegador bloquea el envío directo a Microsoft Teams (CORS). Abre la aplicación desde el servidor activo o recarga la vista de desarrollo.',
       };
+    } finally {
+      clearTimeout(timer);
     }
   }
 

@@ -103,6 +103,8 @@ export const DataImporter: React.FC<DataImporterProps> = ({
     }
   };
 
+  const MAX_UPLOAD_SIZE_BYTES = 15 * 1024 * 1024; // 15 MB
+
   // Manejo de múltiples archivos o archivo individual (Excel .xlsx, .xls o CSV .csv)
   const handleFilesUpload = async (fileList: FileList | File[]) => {
     setErrorMessage(null);
@@ -120,6 +122,11 @@ export const DataImporter: React.FC<DataImporterProps> = ({
 
       if (!isExcel && !isCsv) {
         setErrorMessage('Por favor sube un archivo con formato Excel (.xlsx, .xls) o CSV (.csv)');
+        return;
+      }
+
+      if (file.size > MAX_UPLOAD_SIZE_BYTES) {
+        setErrorMessage('El archivo supera el tamaño máximo permitido de 15 MB.');
         return;
       }
 
@@ -154,6 +161,7 @@ export const DataImporter: React.FC<DataImporterProps> = ({
     let totalAdded = 0;
     let totalDuplicates = 0;
     let successfulFiles = 0;
+    let skippedOversized = 0;
 
     for (const file of files) {
       const lowerName = file.name.toLowerCase();
@@ -161,6 +169,10 @@ export const DataImporter: React.FC<DataImporterProps> = ({
       const isCsv = lowerName.endsWith('.csv') || file.type === 'text/csv';
 
       if (!isExcel && !isCsv) continue;
+      if (file.size > MAX_UPLOAD_SIZE_BYTES) {
+        skippedOversized++;
+        continue;
+      }
 
       try {
         let csv = '';
@@ -179,16 +191,19 @@ export const DataImporter: React.FC<DataImporterProps> = ({
           totalDuplicates += stats?.duplicateCount ?? 0;
           successfulFiles++;
         }
-      } catch (err) {
-        console.error(`Error procesando archivo ${file.name}:`, err);
+      } catch {
+        // Ignorar archivo corrupto sin volcar contenido en consola
       }
     }
 
     if (successfulFiles > 0) {
       setSuccessInfo(
         `¡Se procesaron ${successfulFiles} archivos con éxito! Se añadieron ${totalAdded} contactos nuevos a la lista.` +
-        (totalDuplicates > 0 ? ` (${totalDuplicates} duplicados omitidos)` : '')
+        (totalDuplicates > 0 ? ` (${totalDuplicates} duplicados omitidos)` : '') +
+        (skippedOversized > 0 ? ` (${skippedOversized} archivos superaron el límite de 15 MB)` : '')
       );
+    } else if (skippedOversized > 0) {
+      setErrorMessage('Los archivos seleccionados superan el límite máximo permitido de 15 MB.');
     } else {
       setErrorMessage('No se pudieron procesar los archivos seleccionados.');
     }
@@ -200,15 +215,21 @@ export const DataImporter: React.FC<DataImporterProps> = ({
     setErrorMessage(null);
     setSuccessInfo(null);
 
-    if (!sheetUrl.trim()) {
+    const trimmedUrl = sheetUrl.trim();
+    if (!trimmedUrl) {
       setErrorMessage('Ingresa el enlace de Google Sheets o de tu archivo Excel (OneDrive / SharePoint / Dropbox).');
+      return;
+    }
+
+    if (!trimmedUrl.toLowerCase().startsWith('https://')) {
+      setErrorMessage('Por seguridad, el enlace de la planilla debe comenzar con https://');
       return;
     }
 
     setIsLoadingUrl(true);
 
     try {
-      const fetched = await fetchSpreadsheetData(sheetUrl);
+      const fetched = await fetchSpreadsheetData(trimmedUrl);
 
       if (fetched.isBinary) {
         const arrayBuffer = fetched.data as ArrayBuffer;

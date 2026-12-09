@@ -224,6 +224,7 @@ export function sanitizeAndFormatPhone(
  * Genera el enlace directo de WhatsApp wa.me
  */
 export function buildWhatsAppLink(cleanPhone: string, messageText: string): string {
+  const digitsOnly = String(cleanPhone || '').replace(/\D/g, '');
   const encodedText = encodeURIComponent(messageText);
-  return `https://wa.me/${cleanPhone}?text=${encodedText}`;
+  return `https://wa.me/${digitsOnly}?text=${encodedText}`;
 }

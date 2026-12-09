@@ -1,6 +1,7 @@
 import * as XLSX from 'xlsx';
 import { parseCSVData, ParseCSVResult } from './csvParser';
 import { ColumnMapping } from '../types';
+import { getAuthHeaders, notifyUnauthorized } from './authClient';
 
 export interface SheetInfo {
   name: string;
@@ -101,6 +102,8 @@ export function normalizeSpreadsheetUrl(inputUrl: string): { url: string; type: 
   return { url: trimmed, type: 'direct' };
 }
 
+const MAX_EXCEL_BYTES = 15 * 1024 * 1024; // 15 MB
+
 /**
  * Convierte un ArrayBuffer de Excel (.xlsx / .xls) a texto CSV usando SheetJS
  */
@@ -108,6 +111,9 @@ export function convertExcelToCSV(
   arrayBuffer: ArrayBuffer,
   sheetIndexOrName: number | string = 0
 ): { csvText: string; sheetNames: string[]; activeSheet: string } {
+  if (arrayBuffer.byteLength > MAX_EXCEL_BYTES) {
+    throw new Error('El archivo de Excel supera el tamaño máximo permitido (15 MB).');
+  }
   const workbook = XLSX.read(arrayBuffer, { type: 'array', cellDates: true });
   
   const sheetNames = workbook.SheetNames || [];
@@ -194,9 +200,15 @@ export async function fetchSpreadsheetData(
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
+        ...getAuthHeaders(),
       },
       body: JSON.stringify({ url: trimmed }),
     });
+
+    if (apiRes.status === 401) {
+      notifyUnauthorized();
+      throw new Error('Tu sesión expiró por seguridad. Inicia sesión nuevamente.');
+    }
 
     const data = await apiRes.json();
 
@@ -217,86 +229,112 @@ export async function fetchSpreadsheetData(
       }
     }
 
-    // Si el backend devolvió un error explícito (ej. enlace privado o no compartido)
+    // Si el backend devolvió un error explícito de validación, seguridad o permisos, propagarlo sin usar fallback externo
     if (!apiRes.ok || data.error) {
       throw new Error(data.error || `Error del servidor (HTTP ${apiRes.status})`);
     }
   } catch (backendError: any) {
-    // Si el mensaje del backend es un error de permisos o de OneDrive/Google claro, propagarlo
     const msg = backendError?.message || '';
     if (
       msg.includes('privado') ||
       msg.includes('permisos') ||
       msg.includes('inicio de sesión') ||
-      msg.includes('Cualquier persona')
+      msg.includes('Cualquier persona') ||
+      msg.includes('HTTPS') ||
+      msg.includes('red privada') ||
+      msg.includes('no está autorizado') ||
+      msg.includes('servidor externo') ||
+      msg.includes('origen') ||
+      msg.includes('Demasiadas solicitudes') ||
+      msg.includes('sesión')
     ) {
       throw backendError;
     }
 
-    // Si falló por otra causa en el backend, intentar fallback de descarga directa por el cliente
-    console.warn('Fallback al cliente tras error en backend:', backendError);
+    // Si el servidor interno no está disponible (ej. preview estática), intentar únicamente descarga directa HTTPS sin proxies de terceros
   }
 
-  // 2. Fallback client-side directo en caso de enlaces con soporte CORS nativo
+  // 2. Fallback client-side directo (solo HTTPS, sin proxies externos de terceros para proteger datos sensibles)
   const { url, type } = normalizeSpreadsheetUrl(trimmed);
-  const candidateUrls: string[] = [url];
-  if (type !== 'google-sheets') {
-    candidateUrls.push(`https://corsproxy.io/?url=${encodeURIComponent(url)}`);
+  let parsedDirect: URL;
+  try {
+    parsedDirect = new URL(url);
+  } catch {
+    throw new Error('La URL ingresada no tiene un formato válido.');
   }
 
-  let lastError: any = null;
+  if (parsedDirect.protocol !== 'https:') {
+    throw new Error('Por seguridad, solo se permiten enlaces HTTPS (https://).');
+  }
 
-  for (let i = 0; i < candidateUrls.length; i++) {
-    const candidate = candidateUrls[i];
-    try {
-      const response = await fetch(candidate, {
-        method: 'GET',
-        headers: {
-          Accept: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/vnd.ms-excel, text/csv, text/plain, */*',
-        },
-      });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
 
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-      }
+  try {
+    const response = await fetch(parsedDirect.toString(), {
+      method: 'GET',
+      headers: {
+        Accept:
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/vnd.ms-excel, text/csv, text/plain, */*',
+      },
+      signal: controller.signal,
+    });
 
-      const contentType = response.headers.get('content-type') || '';
-      if (contentType.includes('text/html')) {
-        const textSample = await response.clone().text();
-        if (textSample.includes('<!DOCTYPE html>') || textSample.includes('<html') || textSample.includes('Sign in to your account')) {
-          throw new Error('El enlace requiere inicio de sesión en Microsoft/Google o no tiene permisos públicos de lectura.');
-        }
-      }
-
-      const isExcelBinary =
-        contentType.includes('spreadsheet') ||
-        contentType.includes('excel') ||
-        contentType.includes('officedocument') ||
-        contentType.includes('application/zip') ||
-        contentType.includes('octet-stream') ||
-        url.endsWith('.xlsx') ||
-        url.endsWith('.xls') ||
-        type.startsWith('excel');
-
-      if (isExcelBinary) {
-        const arrayBuffer = await response.arrayBuffer();
-        return {
-          data: arrayBuffer,
-          isBinary: true,
-          filenameSuggestion: type.startsWith('excel') ? 'Libro de Excel' : 'Hoja de cálculo',
-        };
-      } else {
-        const text = await response.text();
-        return {
-          data: text,
-          isBinary: false,
-          filenameSuggestion: type === 'google-sheets' ? 'Google Sheets' : 'Archivo CSV',
-        };
-      }
-    } catch (err: any) {
-      lastError = err;
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}: ${response.statusText}`);
     }
-  }
 
-  throw lastError || new Error('No se pudo acceder al enlace proporcionado.');
+    const contentType = response.headers.get('content-type') || '';
+    if (contentType.includes('text/html')) {
+      const textSample = await response.clone().text();
+      if (
+        textSample.includes('<!DOCTYPE html>') ||
+        textSample.includes('<html') ||
+        textSample.includes('Sign in to your account')
+      ) {
+        throw new Error(
+          'El enlace requiere inicio de sesión en Microsoft/Google o no tiene permisos públicos de lectura.'
+        );
+      }
+    }
+
+    const isExcelBinary =
+      contentType.includes('spreadsheet') ||
+      contentType.includes('excel') ||
+      contentType.includes('officedocument') ||
+      contentType.includes('application/zip') ||
+      contentType.includes('octet-stream') ||
+      url.endsWith('.xlsx') ||
+      url.endsWith('.xls') ||
+      type.startsWith('excel');
+
+    if (isExcelBinary) {
+      const arrayBuffer = await response.arrayBuffer();
+      if (arrayBuffer.byteLength > MAX_EXCEL_BYTES) {
+        throw new Error('El archivo remoto supera el tamaño máximo permitido (15 MB).');
+      }
+      return {
+        data: arrayBuffer,
+        isBinary: true,
+        filenameSuggestion: type.startsWith('excel') ? 'Libro de Excel' : 'Hoja de cálculo',
+      };
+    } else {
+      const text = await response.text();
+      if (text.length > MAX_EXCEL_BYTES) {
+        throw new Error('La planilla supera el tamaño máximo permitido (15 MB).');
+      }
+      return {
+        data: text,
+        isBinary: false,
+        filenameSuggestion: type === 'google-sheets' ? 'Google Sheets' : 'Archivo CSV',
+      };
+    }
+  } catch (err: any) {
+    if (err?.name === 'AbortError') {
+      throw new Error('Tiempo de espera agotado al intentar descargar la planilla.');
+    }
+    throw err instanceof Error ? err : new Error('No se pudo acceder al enlace proporcionado.');
+  } finally {
+    clearTimeout(timer);
+  }
 }

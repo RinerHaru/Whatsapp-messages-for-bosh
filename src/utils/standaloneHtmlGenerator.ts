@@ -8,6 +8,7 @@ export function generateStandaloneHTML(): string {
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="referrer" content="no-referrer">
   <title>Notificador de Pedidos WhatsApp</title>
   <!-- Tailwind CSS CDN -->
   <script src="https://cdn.tailwindcss.com"></script>
@@ -251,6 +252,14 @@ export function generateStandaloneHTML(): string {
       // Google Sheets
       btnFetchSheet.addEventListener('click', handleFetchGoogleSheet);
 
+      // Delegación segura de eventos para botones de envío por WhatsApp
+      contactsTableBody.addEventListener('click', (e) => {
+        const btn = e.target && e.target.closest ? e.target.closest('[data-action="send-whatsapp"]') : null;
+        if (btn && btn.dataset && btn.dataset.contactId) {
+          sendWhatsApp(btn.dataset.contactId);
+        }
+      });
+
       // Botón muestra
       btnSampleData.addEventListener('click', loadSampleData);
       btnClearData.addEventListener('click', () => {
@@ -349,7 +358,8 @@ export function generateStandaloneHTML(): string {
         for (const [k, v] of Object.entries(contact.extra)) {
           const lk = k.toLowerCase().trim();
           if (!['nombre', 'name', 'cliente', 'pedido', 'order', 'telefono', 'phone'].includes(lk)) {
-            msg = msg.replace(new RegExp('\\{' + k + '\\}', 'gi'), v || '');
+            const safeKey = k.replace(/[.*+?^\${}()|[\\]\\\\]/g, '\\\\$&');
+            msg = msg.replace(new RegExp('\\\\{' + safeKey + '\\\\}', 'gi'), v || '');
           }
         }
       }
@@ -402,8 +412,21 @@ export function generateStandaloneHTML(): string {
         return;
       }
 
+      let parsedUrl;
+      try {
+        parsedUrl = new URL(url);
+      } catch {
+        alert('La URL ingresada no es válida.');
+        return;
+      }
+
+      if (parsedUrl.protocol !== 'https:' || parsedUrl.hostname.toLowerCase() !== 'docs.google.com') {
+        alert('Por seguridad, solo se permiten enlaces HTTPS de Google Sheets (https://docs.google.com/spreadsheets/...).');
+        return;
+      }
+
       // Conversión automática a exportación CSV
-      const sheetMatch = url.match(/\\/spreadsheets\\/d\\/([a-zA-Z0-9-_]+)/);
+      const sheetMatch = parsedUrl.pathname.match(/\\/spreadsheets\\/d\\/([a-zA-Z0-9-_]+)/);
       if (sheetMatch && sheetMatch[1]) {
         const gidMatch = url.match(/[#&?]gid=([0-9]+)/);
         if (gidMatch && gidMatch[1]) {
@@ -519,11 +542,11 @@ export function generateStandaloneHTML(): string {
           : '<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800">⏳ Pendiente</span>';
 
         const phoneDisplay = c.isValid
-          ? \`<span class="font-mono text-xs text-slate-700 bg-slate-100 px-2 py-1 rounded">+\${c.telefono}</span>\`
-          : \`<span class="text-xs text-rose-600 font-semibold" title="\${c.phoneError}">⚠️ Inválido (\${c.telefonoRaw})</span>\`;
+          ? \`<span class="font-mono text-xs text-slate-700 bg-slate-100 px-2 py-1 rounded">+\${escapeHtml(c.telefono)}</span>\`
+          : \`<span class="text-xs text-rose-600 font-semibold" title="\${escapeHtml(c.phoneError || '')}">⚠️ Inválido (\${escapeHtml(c.telefonoRaw)})</span>\`;
 
         const actionBtn = c.isValid
-          ? \`<button onclick="sendWhatsApp('\${c.id}')" class="whatsapp-btn text-white px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 shadow-sm">
+          ? \`<button type="button" data-action="send-whatsapp" data-contact-id="\${escapeHtml(c.id)}" class="whatsapp-btn text-white px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 shadow-sm">
                <span>💬</span> \${c.status === 'Enviado' ? 'Reenviar' : 'Enviar por WhatsApp'}
              </button>\`
           : \`<span class="text-xs text-slate-400 italic">No disponible</span>\`;
@@ -590,7 +613,12 @@ export function generateStandaloneHTML(): string {
     }
 
     function escapeHtml(str) {
-      return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
     }
   </script>
 </body>
