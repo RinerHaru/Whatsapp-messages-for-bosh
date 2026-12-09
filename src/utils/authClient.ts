@@ -1,3 +1,8 @@
+import {
+  hasSupabaseConnection,
+  invokeSupabaseEdgeFunction,
+} from './supabaseConfig';
+
 export interface LoginResult {
   success: boolean;
   token?: string;
@@ -48,6 +53,53 @@ export async function loginWithCredentials(
   username: string,
   password: string
 ): Promise<LoginResult> {
+  if (hasSupabaseConnection()) {
+    try {
+      const res = await invokeSupabaseEdgeFunction<LoginResult>('app-auth', {
+        action: 'login',
+        username,
+        password,
+      });
+
+      if (res.status === 404) {
+        return {
+          success: false,
+          error:
+            'La función app-auth no está desplegada aún en tu proyecto Supabase (HTTP 404). Abre "Conectar proyecto Supabase" → "Guía SQL y Funciones Edge" para desplegarla.',
+        };
+      }
+
+      if (res.status === 401 && !res.data) {
+        return {
+          success: false,
+          error:
+            'Supabase rechazó la clave pública (anon). Verifica la URL y la clave en "Conectar proyecto Supabase".',
+        };
+      }
+
+      const data = res.data;
+      if (!data) {
+        return {
+          success: false,
+          error: `Respuesta inesperada de Supabase (HTTP ${res.status}).`,
+        };
+      }
+
+      if (res.ok && data.success && data.token) {
+        inMemoryAuthToken = data.token;
+      }
+      return data;
+    } catch (err) {
+      return {
+        success: false,
+        error:
+          err instanceof Error
+            ? err.message
+            : 'No se pudo conectar con el servidor de Supabase.',
+      };
+    }
+  }
+
   const res = await fetch('/api/auth/login', {
     method: 'POST',
     headers: {
@@ -64,8 +116,8 @@ export async function loginWithCredentials(
       return {
         success: false,
         error: isSharedStaticPreview
-          ? 'La URL compartida (ais-pre) está sirviendo solo archivos estáticos sin el servidor interno de autenticación (/api/auth/login, HTTP 404). Para iniciar sesión de forma segura, abre la vista previa de desarrollo (ais-dev) o publica la app con el servidor activo.'
-          : 'El servidor interno de autenticación (/api/auth/login) no está activo en esta dirección (HTTP 404). Abre la vista previa de desarrollo (ais-dev) o recarga el servidor.',
+          ? 'La URL compartida (ais-pre) no tiene el servidor local activo (/api/auth/login, HTTP 404). Conecta tu proyecto Supabase abajo para iniciar sesión desde cualquier dirección.'
+          : 'El servidor interno de autenticación (/api/auth/login) no está activo en esta dirección (HTTP 404). Conecta tu proyecto Supabase abajo o recarga la vista de desarrollo.',
       };
     }
     return {
@@ -87,6 +139,15 @@ export async function logoutSession(): Promise<void> {
   if (!token) return;
 
   try {
+    if (hasSupabaseConnection()) {
+      await invokeSupabaseEdgeFunction(
+        'app-auth',
+        { action: 'logout' },
+        { sessionToken: token, timeoutMs: 5000 }
+      );
+      return;
+    }
+
     await fetch('/api/auth/logout', {
       method: 'POST',
       headers: {

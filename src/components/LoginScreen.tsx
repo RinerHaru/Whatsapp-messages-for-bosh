@@ -1,10 +1,22 @@
 import React, { useEffect, useState } from 'react';
-import { Lock, Eye, EyeOff, AlertCircle, ShieldAlert, Loader2, Clock } from 'lucide-react';
+import { Lock, Eye, EyeOff, AlertCircle, ShieldAlert, Loader2, Clock, Database } from 'lucide-react';
 import { loginWithCredentials, LoginResult } from '../utils/authClient';
+import { SupabaseSetupModal } from './SupabaseSetupModal';
+import { getSupabaseConnection, hasSupabaseConnection } from '../utils/supabaseConfig';
 
 interface LoginScreenProps {
-  onLoginSuccess: (sessionMeta: { expiresAt?: number; idleTimeoutMs?: number }) => void;
+  onLoginSuccess: (sessionMeta: { expiresAt?: number; idleTimeoutMs?: number }) => void | Promise<void>;
   noticeMessage?: string | null;
+}
+
+function getSupabaseHostLabel(): string {
+  const cfg = getSupabaseConnection();
+  if (!cfg.url) return '';
+  try {
+    return new URL(cfg.url).hostname;
+  } catch {
+    return cfg.url;
+  }
 }
 
 function formatCountdown(seconds: number): string {
@@ -25,6 +37,9 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   const [remainingAttempts, setRemainingAttempts] = useState<number | null>(null);
   const [lockedUntil, setLockedUntil] = useState<number | null>(null);
   const [secondsLeft, setSecondsLeft] = useState<number>(0);
+  const [isSupabaseModalOpen, setIsSupabaseModalOpen] = useState(false);
+  const [supabaseHost, setSupabaseHost] = useState<string>(() => getSupabaseHostLabel());
+  const [supabaseConnected, setSupabaseConnected] = useState<boolean>(() => hasSupabaseConnection());
 
   useEffect(() => {
     if (!lockedUntil) {
@@ -71,7 +86,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
         setPassword('');
         setRemainingAttempts(null);
         setLockedUntil(null);
-        onLoginSuccess({
+        await onLoginSuccess({
           expiresAt: result.expiresAt,
           idleTimeoutMs: result.idleTimeoutMs,
         });
@@ -236,7 +251,36 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
             )}
           </button>
         </form>
+
+        <div className="pt-3 border-t border-slate-100 flex items-center justify-center">
+          <button
+            type="button"
+            onClick={() => setIsSupabaseModalOpen(true)}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+              supabaseConnected
+                ? 'text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100 border border-slate-200'
+            }`}
+          >
+            <Database className="w-3.5 h-3.5" />
+            <span>
+              {supabaseConnected
+                ? `Supabase conectado (${supabaseHost}) · Configurar`
+                : 'Conectar proyecto Supabase'}
+            </span>
+          </button>
+        </div>
       </div>
+
+      <SupabaseSetupModal
+        isOpen={isSupabaseModalOpen}
+        onClose={() => setIsSupabaseModalOpen(false)}
+        onConnectionChanged={() => {
+          setSupabaseConnected(hasSupabaseConnection());
+          setSupabaseHost(getSupabaseHostLabel());
+          setErrorMessage(null);
+        }}
+      />
     </div>
   );
 };

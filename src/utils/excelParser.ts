@@ -1,7 +1,8 @@
 import * as XLSX from 'xlsx';
 import { parseCSVData, ParseCSVResult } from './csvParser';
 import { ColumnMapping } from '../types';
-import { getAuthHeaders, notifyUnauthorized } from './authClient';
+import { getAuthHeaders, getAuthToken, notifyUnauthorized } from './authClient';
+import { hasSupabaseConnection, invokeSupabaseEdgeFunction } from './supabaseConfig';
 
 export interface SheetInfo {
   name: string;
@@ -194,7 +195,56 @@ export async function fetchSpreadsheetData(
     throw new Error('La URL no puede estar vacía.');
   }
 
-  // 1. Intentar primero a través del backend (/api/fetch-spreadsheet)
+  // 1A. Si Supabase está conectado, descargar mediante la Edge Function fetch-spreadsheet
+  if (hasSupabaseConnection()) {
+    const sbRes = await invokeSupabaseEdgeFunction<{
+      success?: boolean;
+      isBinary?: boolean;
+      base64?: string;
+      text?: string;
+      filename?: string;
+      error?: string;
+    }>(
+      'fetch-spreadsheet',
+      { url: trimmed },
+      { sessionToken: getAuthToken(), timeoutMs: 25000 }
+    );
+
+    if (sbRes.status === 401) {
+      notifyUnauthorized();
+      throw new Error('Tu sesión expiró por seguridad. Inicia sesión nuevamente.');
+    }
+
+    if (sbRes.status === 404) {
+      throw new Error(
+        'La función fetch-spreadsheet no está desplegada en tu proyecto Supabase (HTTP 404). Despliégala desde "Conectar proyecto Supabase".'
+      );
+    }
+
+    if (sbRes.ok && sbRes.data?.success) {
+      if (sbRes.data.isBinary && sbRes.data.base64) {
+        const arrayBuffer = base64ToArrayBuffer(sbRes.data.base64);
+        return {
+          data: arrayBuffer,
+          isBinary: true,
+          filenameSuggestion: sbRes.data.filename || 'Libro de Excel',
+        };
+      }
+      if (typeof sbRes.data.text === 'string') {
+        return {
+          data: sbRes.data.text,
+          isBinary: false,
+          filenameSuggestion: sbRes.data.filename || 'Hoja de datos',
+        };
+      }
+    }
+
+    throw new Error(
+      sbRes.data?.error || `Error de Supabase al descargar la planilla (HTTP ${sbRes.status}).`
+    );
+  }
+
+  // 1B. Intentar primero a través del backend local (/api/fetch-spreadsheet)
   try {
     const apiRes = await fetch('/api/fetch-spreadsheet', {
       method: 'POST',

@@ -1,6 +1,7 @@
 import { Contact, TeamsCompatibilityMode, TeamsWebhookConfig } from '../types';
 import { detectEmpresaFromRemito } from './empresaDetector';
-import { getAuthHeaders, notifyUnauthorized } from './authClient';
+import { getAuthHeaders, getAuthToken, notifyUnauthorized } from './authClient';
+import { hasSupabaseConnection, invokeSupabaseEdgeFunction } from './supabaseConfig';
 
 const TEAMS_STORAGE_KEY = 'whatsapp_notifier_teams_webhook_v1';
 
@@ -13,27 +14,113 @@ export const DEFAULT_TEAMS_CONFIG: TeamsWebhookConfig = {
   defaultVendedor: '',
 };
 
+function sanitizeLoadedConfig(raw: unknown): TeamsWebhookConfig {
+  const parsed = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const mode: TeamsCompatibilityMode =
+    parsed.compatibilityMode === 'workflows' || parsed.compatibilityMode === 'legacy'
+      ? parsed.compatibilityMode
+      : 'auto';
+
+  return {
+    enabled: Boolean(parsed.enabled),
+    webhookUrlJuan: typeof parsed.webhookUrlJuan === 'string' ? parsed.webhookUrlJuan : '',
+    webhookUrlBosch: typeof parsed.webhookUrlBosch === 'string' ? parsed.webhookUrlBosch : '',
+    webhookUrl: typeof parsed.webhookUrl === 'string' ? parsed.webhookUrl : '',
+    compatibilityMode: mode,
+    defaultVendedor: typeof parsed.defaultVendedor === 'string' ? parsed.defaultVendedor : '',
+  };
+}
+
 export function loadTeamsConfig(): TeamsWebhookConfig {
   try {
     const raw = localStorage.getItem(TEAMS_STORAGE_KEY);
     if (!raw) return DEFAULT_TEAMS_CONFIG;
-    const parsed = JSON.parse(raw);
-    const mode: TeamsCompatibilityMode =
-      parsed?.compatibilityMode === 'workflows' || parsed?.compatibilityMode === 'legacy'
-        ? parsed.compatibilityMode
-        : 'auto';
-
-    return {
-      enabled: Boolean(parsed?.enabled),
-      webhookUrlJuan: typeof parsed?.webhookUrlJuan === 'string' ? parsed.webhookUrlJuan : '',
-      webhookUrlBosch: typeof parsed?.webhookUrlBosch === 'string' ? parsed.webhookUrlBosch : '',
-      webhookUrl: typeof parsed?.webhookUrl === 'string' ? parsed.webhookUrl : '',
-      compatibilityMode: mode,
-      defaultVendedor: typeof parsed?.defaultVendedor === 'string' ? parsed.defaultVendedor : '',
-    };
+    return sanitizeLoadedConfig(JSON.parse(raw));
   } catch {
     return DEFAULT_TEAMS_CONFIG;
   }
+}
+
+export async function loadProtectedTeamsConfig(): Promise<{
+  config: TeamsWebhookConfig;
+  source: 'supabase' | 'local';
+}> {
+  if (!hasSupabaseConnection()) {
+    return { config: loadTeamsConfig(), source: 'local' };
+  }
+
+  const res = await invokeSupabaseEdgeFunction<{
+    success?: boolean;
+    config?: TeamsWebhookConfig;
+    error?: string;
+  }>('teams-config', { action: 'get' }, { sessionToken: getAuthToken() });
+
+  if (res.status === 401) {
+    notifyUnauthorized();
+    throw new Error('Tu sesión expiró por seguridad. Inicia sesión nuevamente.');
+  }
+
+  if (res.ok && res.data?.success && res.data.config) {
+    try {
+      localStorage.removeItem(TEAMS_STORAGE_KEY);
+    } catch {
+      // Ignorar
+    }
+    return {
+      config: sanitizeLoadedConfig(res.data.config),
+      source: 'supabase',
+    };
+  }
+
+  throw new Error(
+    res.data?.error ||
+      `No se pudo cargar la configuración de Teams desde Supabase (HTTP ${res.status}).`
+  );
+}
+
+export async function saveProtectedTeamsConfig(
+  config: TeamsWebhookConfig
+): Promise<{ savedTo: 'supabase' | 'local' }> {
+  if (!hasSupabaseConnection()) {
+    saveTeamsConfig(config);
+    return { savedTo: 'local' };
+  }
+
+  const res = await invokeSupabaseEdgeFunction<{
+    success?: boolean;
+    config?: TeamsWebhookConfig;
+    error?: string;
+  }>(
+    'teams-config',
+    { action: 'save', config },
+    { sessionToken: getAuthToken() }
+  );
+
+  if (res.status === 401) {
+    notifyUnauthorized();
+    throw new Error('Tu sesión expiró por seguridad. Inicia sesión nuevamente.');
+  }
+
+  if (res.status === 404) {
+    throw new Error(
+      'La función teams-config no está desplegada aún en tu proyecto Supabase (HTTP 404).'
+    );
+  }
+
+  if (!res.ok || !res.data?.success) {
+    throw new Error(
+      res.data?.error ||
+        `No se pudo guardar la configuración de Teams en Supabase (HTTP ${res.status}).`
+    );
+  }
+
+  try {
+    localStorage.removeItem(TEAMS_STORAGE_KEY);
+  } catch {
+    // Ignorar
+  }
+
+  return { savedTo: 'supabase' };
 }
 
 export function hasAnyTeamsWebhookConfigured(config?: TeamsWebhookConfig): boolean {
@@ -476,6 +563,56 @@ export async function postToTeamsWebhook(params: {
   remito?: string;
   isTest?: boolean;
 }): Promise<TeamsNotificationResponse> {
+  if (hasSupabaseConnection()) {
+    try {
+      const res = await invokeSupabaseEdgeFunction<TeamsNotificationResponse>(
+        'teams-webhook',
+        params,
+        { sessionToken: getAuthToken(), timeoutMs: 15000 }
+      );
+
+      if (res.status === 401) {
+        notifyUnauthorized();
+        return {
+          success: false,
+          error: 'Tu sesión expiró por seguridad. Inicia sesión nuevamente.',
+        };
+      }
+
+      if (res.status === 404) {
+        return {
+          success: false,
+          error:
+            'La función teams-webhook no está desplegada aún en tu proyecto Supabase (HTTP 404). Despliégala desde "Conectar proyecto Supabase".',
+        };
+      }
+
+      if (res.data) {
+        if (!res.ok || !res.data.success) {
+          return {
+            success: false,
+            error:
+              res.data.error || `Error al enviar a Microsoft Teams (HTTP ${res.status}).`,
+          };
+        }
+        return res.data;
+      }
+
+      return {
+        success: false,
+        error: `Supabase respondió con estado inesperado (HTTP ${res.status}).`,
+      };
+    } catch (err) {
+      return {
+        success: false,
+        error:
+          err instanceof Error
+            ? err.message
+            : 'No se pudo conectar con Supabase para enviar el aviso a Teams.',
+      };
+    }
+  }
+
   let backendStatus = 0;
 
   try {
@@ -558,8 +695,8 @@ export async function postToTeamsWebhook(params: {
       return {
         success: false,
         error: isSharedStaticPreview
-          ? 'La URL compartida (ais-pre) está sirviendo solo archivos estáticos sin el servidor interno (/api/teams-webhook, HTTP 404), y Microsoft Teams bloquea envíos directos desde el navegador (CORS). Para usar el webhook de Teams, abre la vista previa de desarrollo (ais-dev) o despliega la app con el servidor Node activo.'
-          : 'El servidor interno (/api/teams-webhook) no está disponible en esta URL (HTTP 404) y el navegador bloquea el envío directo a Microsoft Teams (CORS). Abre la aplicación desde el servidor activo o recarga la vista de desarrollo.',
+          ? 'La URL compartida (ais-pre) está sirviendo solo archivos estáticos sin el servidor interno (/api/teams-webhook, HTTP 404), y Microsoft Teams bloquea envíos directos desde el navegador (CORS). Conecta tu proyecto Supabase para enviar a Teams desde cualquier URL.'
+          : 'El servidor interno (/api/teams-webhook) no está disponible en esta URL (HTTP 404) y el navegador bloquea el envío directo a Microsoft Teams (CORS). Conecta tu proyecto Supabase o recarga el servidor.',
       };
     } finally {
       clearTimeout(timer);

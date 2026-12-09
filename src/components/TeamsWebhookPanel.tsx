@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   BellRing,
   CheckCircle2,
@@ -30,10 +30,11 @@ import {
   postToTeamsWebhook,
   resolveTeamsTargetForContact,
 } from '../utils/teamsWebhookClient';
+import { hasSupabaseConnection } from '../utils/supabaseConfig';
 
 interface TeamsWebhookPanelProps {
   config: TeamsWebhookConfig;
-  onChangeConfig: (newConfig: TeamsWebhookConfig) => void;
+  onChangeConfig: (newConfig: TeamsWebhookConfig) => Promise<void> | void;
   selectedContact?: Contact;
   defaultEmpresa?: string;
 }
@@ -68,11 +69,30 @@ export const TeamsWebhookPanel: React.FC<TeamsWebhookPanelProps> = ({
   );
 
   const [saveFeedback, setSaveFeedback] = useState<string | null>(null);
+  const [isSavingConfig, setIsSavingConfig] = useState<boolean>(false);
   const [testingTarget, setTestingTarget] = useState<TestingTargetKey>(null);
   const [testFeedback, setTestFeedback] = useState<{
     type: 'success' | 'error';
     text: string;
   } | null>(null);
+  const hadConfiguredRef = React.useRef<boolean>(hasAnyTeamsWebhookConfigured(config));
+
+  useEffect(() => {
+    setDraftUrlJuan(config.webhookUrlJuan);
+    setDraftUrlBosch(config.webhookUrlBosch);
+    setDraftUrlGeneral(config.webhookUrl);
+    setDraftEnabled(config.enabled);
+    setDraftMode(config.compatibilityMode);
+    setDraftDefaultVendedor(config.defaultVendedor);
+    if (config.webhookUrl.trim()) {
+      setShowGeneralField(true);
+    }
+    const isNowConfigured = hasAnyTeamsWebhookConfigured(config);
+    if (!hadConfiguredRef.current && isNowConfigured && !isSavingConfig && testingTarget === null) {
+      setIsExpanded(false);
+    }
+    hadConfiguredRef.current = isNowConfigured;
+  }, [config, isSavingConfig, testingTarget]);
 
   const juanInspection = detectTeamsUrlType(draftUrlJuan);
   const boschInspection = detectTeamsUrlType(draftUrlBosch);
@@ -101,7 +121,7 @@ export const TeamsWebhookPanel: React.FC<TeamsWebhookPanelProps> = ({
     defaultVendedor: draftDefaultVendedor.trim(),
   });
 
-  const handleSave = (e?: React.FormEvent) => {
+  const handleSave = async (e?: React.FormEvent) => {
     e?.preventDefault();
     setTestFeedback(null);
 
@@ -141,12 +161,29 @@ export const TeamsWebhookPanel: React.FC<TeamsWebhookPanelProps> = ({
       return;
     }
 
-    onChangeConfig(next);
-    setSaveFeedback('Configuración de canales guardada en este navegador');
-    setTimeout(() => setSaveFeedback(null), 3000);
+    setIsSavingConfig(true);
+    try {
+      await onChangeConfig(next);
+      setSaveFeedback(
+        hasSupabaseConnection()
+          ? 'Configuración de canales guardada de forma protegida en Supabase'
+          : 'Configuración de canales guardada en este navegador'
+      );
+      setTimeout(() => setSaveFeedback(null), 3500);
+    } catch (err) {
+      setTestFeedback({
+        type: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'No se pudo guardar la configuración de Microsoft Teams.',
+      });
+    } finally {
+      setIsSavingConfig(false);
+    }
   };
 
-  const handleToggleQuickEnabled = (e: React.MouseEvent) => {
+  const handleToggleQuickEnabled = async (e: React.MouseEvent) => {
     e.stopPropagation();
     const nextEnabled = !draftEnabled;
     if (nextEnabled && !hasAnyDraftUrl) {
@@ -158,7 +195,19 @@ export const TeamsWebhookPanel: React.FC<TeamsWebhookPanelProps> = ({
       return;
     }
     setDraftEnabled(nextEnabled);
-    onChangeConfig(buildCleanedConfig(nextEnabled));
+    try {
+      await onChangeConfig(buildCleanedConfig(nextEnabled));
+    } catch (err) {
+      setDraftEnabled(!nextEnabled);
+      setIsExpanded(true);
+      setTestFeedback({
+        type: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'No se pudo actualizar el estado de los webhooks.',
+      });
+    }
   };
 
   const handleSendTestForChannel = async (channel: 'juan' | 'bosch' | 'general') => {
@@ -201,7 +250,18 @@ export const TeamsWebhookPanel: React.FC<TeamsWebhookPanelProps> = ({
     }
 
     if (hasPendingChanges) {
-      onChangeConfig(buildCleanedConfig());
+      try {
+        await onChangeConfig(buildCleanedConfig());
+      } catch (err) {
+        setTestFeedback({
+          type: 'error',
+          text:
+            err instanceof Error
+              ? err.message
+              : 'No se pudo guardar los canales antes de probar.',
+        });
+        return;
+      }
     }
 
     setTestingTarget(channel);
@@ -676,10 +736,20 @@ export const TeamsWebhookPanel: React.FC<TeamsWebhookPanelProps> = ({
 
               <button
                 type="submit"
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 transition-colors whitespace-nowrap ml-auto cursor-pointer"
+                disabled={isSavingConfig}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 transition-colors whitespace-nowrap ml-auto disabled:opacity-60 cursor-pointer"
               >
-                <Save className="w-3.5 h-3.5" />
-                <span>Guardar canales</span>
+                {isSavingConfig ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Guardando...</span>
+                  </>
+                ) : (
+                  <>
+                    <Save className="w-3.5 h-3.5" />
+                    <span>Guardar canales</span>
+                  </>
+                )}
               </button>
             </div>
           </div>

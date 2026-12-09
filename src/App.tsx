@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { LogOut, ShieldCheck } from 'lucide-react';
+import { Database, LogOut, ShieldCheck } from 'lucide-react';
 import { StatsCards } from './components/StatsCards';
 import { DataImporter } from './components/DataImporter';
 import { TemplateEditor } from './components/TemplateEditor';
@@ -8,6 +8,7 @@ import { StandaloneExportModal } from './components/StandaloneExportModal';
 import { AddContactModal } from './components/AddContactModal';
 import { TeamsWebhookPanel } from './components/TeamsWebhookPanel';
 import { LoginScreen } from './components/LoginScreen';
+import { SupabaseSetupModal } from './components/SupabaseSetupModal';
 import {
   Contact,
   ColumnMapping,
@@ -22,8 +23,9 @@ import { sanitizeAndFormatPhone } from './utils/phoneFormatter';
 import { detectEmpresaFromRemito } from './utils/empresaDetector';
 import {
   DEFAULT_TEAMS_CONFIG,
+  loadProtectedTeamsConfig,
   loadTeamsConfig,
-  saveTeamsConfig,
+  saveProtectedTeamsConfig,
   sendContactNotificationToTeams,
   hasAnyTeamsWebhookConfigured,
 } from './utils/teamsWebhookClient';
@@ -31,6 +33,7 @@ import {
   logoutSession,
   registerUnauthorizedHandler,
 } from './utils/authClient';
+import { hasSupabaseConnection } from './utils/supabaseConfig';
 
 export default function App() {
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
@@ -76,8 +79,12 @@ export default function App() {
   const [currentFilter, setCurrentFilter] = useState<'all' | 'Pendiente' | 'Enviado' | 'invalid'>('all');
   const [selectedContactId, setSelectedContactId] = useState<string | undefined>(undefined);
 
-  // Modal de exportación
+  // Modal de exportación y conexión Supabase
   const [isExportOpen, setIsExportOpen] = useState(false);
+  const [isSupabaseModalOpen, setIsSupabaseModalOpen] = useState(false);
+  const [supabaseConnected, setSupabaseConnected] = useState<boolean>(() =>
+    hasSupabaseConnection()
+  );
 
   // Configuración y estado de envíos a Microsoft Teams Webhook (solo cargados tras autenticación)
   const [teamsConfig, setTeamsConfig] = useState<TeamsWebhookConfig>(DEFAULT_TEAMS_CONFIG);
@@ -105,13 +112,19 @@ export default function App() {
   );
 
   const handleLoginSuccess = useCallback(
-    (meta: { expiresAt?: number; idleTimeoutMs?: number }) => {
+    async (meta: { expiresAt?: number; idleTimeoutMs?: number }) => {
       const samples = getSampleContacts();
       setContacts(samples);
       setIsSampleData(true);
       setRawCsvText(SAMPLE_CSV_CONTENT);
       setSelectedContactId(samples[0]?.id);
-      setTeamsConfig(loadTeamsConfig());
+      setSupabaseConnected(hasSupabaseConnection());
+      try {
+        const loaded = await loadProtectedTeamsConfig();
+        setTeamsConfig(loaded.config);
+      } catch {
+        setTeamsConfig(loadTeamsConfig());
+      }
       if (meta.idleTimeoutMs && meta.idleTimeoutMs > 60_000) {
         setIdleTimeoutMs(meta.idleTimeoutMs);
       }
@@ -162,9 +175,15 @@ export default function App() {
     };
   }, [isAuthenticated, idleTimeoutMs, handleLogout]);
 
-  const handleChangeTeamsConfig = (newConfig: TeamsWebhookConfig) => {
+  const handleChangeTeamsConfig = async (newConfig: TeamsWebhookConfig) => {
+    const previous = teamsConfig;
     setTeamsConfig(newConfig);
-    saveTeamsConfig(newConfig);
+    try {
+      await saveProtectedTeamsConfig(newConfig);
+    } catch (err) {
+      setTeamsConfig(previous);
+      throw err;
+    }
   };
 
   const handleNotifyTeams = async (contact: Contact) => {
@@ -489,7 +508,20 @@ export default function App() {
     <div className="min-h-screen bg-slate-50 text-slate-800 flex flex-col font-sans antialiased">
       {/* Contenido Principal */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
-        <div className="flex items-center justify-end gap-3 text-xs text-slate-500">
+        <div className="flex flex-wrap items-center justify-end gap-3 text-xs text-slate-500">
+          <button
+            type="button"
+            onClick={() => setIsSupabaseModalOpen(true)}
+            className={`inline-flex items-center gap-1.5 font-medium transition-colors cursor-pointer ${
+              supabaseConnected
+                ? 'text-emerald-700 hover:text-emerald-800'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Database className="w-3.5 h-3.5" />
+            <span>{supabaseConnected ? 'Supabase activo' : 'Conectar Supabase'}</span>
+          </button>
+          <span aria-hidden="true">·</span>
           <span className="inline-flex items-center gap-1.5">
             <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
             <span>Sesión protegida</span>
@@ -577,6 +609,23 @@ export default function App() {
         onClose={() => setIsAddContactOpen(false)}
         onAddContact={handleAddContact}
         defaultCountryCode={templateConfig.defaultCountryCode}
+      />
+
+      <SupabaseSetupModal
+        isOpen={isSupabaseModalOpen}
+        onClose={() => setIsSupabaseModalOpen(false)}
+        onConnectionChanged={async () => {
+          const connected = hasSupabaseConnection();
+          setSupabaseConnected(connected);
+          if (connected) {
+            try {
+              const loaded = await loadProtectedTeamsConfig();
+              setTeamsConfig(loaded.config);
+            } catch {
+              // Ignorar si aún falta desplegar teams-config o iniciar sesión en Supabase
+            }
+          }
+        }}
       />
     </div>
   );

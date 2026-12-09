@@ -1,0 +1,14 @@
+# Configuración de funciones Edge en Supabase
+# La verificación del token de sesión firmado (x-app-session) se ejecuta dentro de cada función.
+
+[functions.app-auth]
+verify_jwt = false
+
+[functions.teams-config]
+verify_jwt = false
+
+[functions.teams-webhook]
+verify_jwt = false
+
+[functions.fetch-spreadsheet]
+verify_jwt = false
