@@ -1,14 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  AlertCircle,
-  CheckCircle2,
-  Cloud,
-  Database,
-  Loader2,
-  LogOut,
-  ShieldCheck,
-  Users,
-} from 'lucide-react';
+import { AlertCircle } from 'lucide-react';
 import { StatsCards } from './components/StatsCards';
 import { DataImporter } from './components/DataImporter';
 import { TemplateEditor } from './components/TemplateEditor';
@@ -113,13 +104,24 @@ export default function App() {
     tienda: 'Local Central (Av. Corrientes 1234)',
   });
 
-  const [currentFilter, setCurrentFilter] = useState<'all' | 'Pendiente' | 'Enviado' | 'invalid'>('all');
+  const [currentFilter, setCurrentFilter] = useState<
+    'all' | 'Pendiente' | 'Enviado' | 'invalid' | 'Juan Construye' | 'Bosch & Cia'
+  >('all');
   const [selectedContactId, setSelectedContactId] = useState<string | undefined>(undefined);
+  const [openSection, setOpenSection] = useState<{
+    importer: boolean;
+    template: boolean;
+    teams: boolean;
+  }>({
+    importer: false,
+    template: false,
+    teams: false,
+  });
 
-  // Modal de exportación y conexión Supabase
+  // Modal de exportación y conexión de base de datos (solo admin)
   const [isExportOpen, setIsExportOpen] = useState(false);
   const [isSupabaseModalOpen, setIsSupabaseModalOpen] = useState(false);
-  const [supabaseConnected, setSupabaseConnected] = useState<boolean>(() =>
+  const [, setSupabaseConnected] = useState<boolean>(() =>
     hasSupabaseConnection()
   );
 
@@ -729,136 +731,200 @@ export default function App() {
     );
   }
 
+  const navigateToSection = (section: 'panel' | 'importer' | 'template' | 'teams' | 'contacts') => {
+    if (section === 'importer' || section === 'template' || section === 'teams') {
+      setOpenSection((prev) => ({ ...prev, [section]: true }));
+    }
+    const targetId =
+      section === 'panel'
+        ? 'panel'
+        : section === 'importer'
+        ? 'importar'
+        : section === 'template'
+        ? 'plantilla'
+        : section === 'teams'
+        ? 'teams'
+        : 'contactos';
+    window.requestAnimationFrame(() => {
+      document.getElementById(targetId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  };
+
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-800 flex flex-col font-sans antialiased">
-      {/* Contenido Principal */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
-        <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500">
-          <div className="flex flex-wrap items-center gap-2.5">
-            {workspaceSyncStatus === 'saving' && (
-              <span className="inline-flex items-center gap-1.5 text-slate-600 font-medium">
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-600" />
-                <span>Guardando contactos y estados...</span>
-              </span>
-            )}
-            {workspaceSyncStatus === 'saved' && (
-              <span className="inline-flex items-center gap-1.5 text-emerald-700 font-medium">
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                <span>Lista y estados guardados por usuario</span>
-              </span>
-            )}
-            {workspaceSyncStatus === 'idle' && (
-              <span className="inline-flex items-center gap-1.5 text-slate-500">
-                <Cloud className="w-3.5 h-3.5 text-slate-400" />
-                <span>Espacio privado activo</span>
-              </span>
-            )}
+    <div className="min-h-screen bg-[#F8F9FA] text-[#111827] flex flex-col">
+      {/* Barra Superior (3 zonas limpias) */}
+      <header className="bg-white border-b border-neutral-200">
+        <div className="max-w-[1280px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-8">
+          {/* Zona 1: Logos corporativos */}
+          <div className="flex items-center gap-3 shrink-0">
+            <img
+              src="/assets/aistudio/1642186059057_f9ad7533.jpeg"
+              alt="Bosch & Cia"
+              referrerPolicy="no-referrer"
+              className="h-6 w-auto object-contain"
+            />
+            <span className="h-4 w-px bg-neutral-200" aria-hidden="true" />
+            <img
+              src="/assets/aistudio/images_a385c2dc.png"
+              alt="Juan Construye"
+              referrerPolicy="no-referrer"
+              className="h-6 w-auto rounded-xs object-contain"
+            />
+          </div>
+
+          {/* Zona 2: Navegación limpia */}
+          <nav className="hidden md:flex items-center gap-6 text-xs font-medium text-neutral-600">
+            <button
+              type="button"
+              onClick={() => navigateToSection('panel')}
+              className="hover:text-neutral-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Panel
+            </button>
+            <button
+              type="button"
+              onClick={() => navigateToSection('importer')}
+              className="hover:text-neutral-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Importar
+            </button>
+            <button
+              type="button"
+              onClick={() => navigateToSection('template')}
+              className="hover:text-neutral-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Plantilla
+            </button>
+            <button
+              type="button"
+              onClick={() => navigateToSection('teams')}
+              className="hover:text-neutral-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Teams
+            </button>
+            <button
+              type="button"
+              onClick={() => navigateToSection('contacts')}
+              className="hover:text-neutral-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Contactos
+            </button>
+          </nav>
+
+          {/* Zona 3: Cuenta y acciones */}
+          <div className="flex items-center gap-4 text-xs shrink-0">
             {workspaceSyncStatus === 'error' && (
               <button
                 type="button"
                 onClick={() => void flushWorkspaceSave()}
                 title={workspaceSyncError || undefined}
-                className="inline-flex items-center gap-1.5 text-rose-700 hover:text-rose-800 font-medium cursor-pointer"
+                className="inline-flex items-center gap-1 text-[#E20015] hover:underline font-medium whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                <span>
-                  {workspaceSyncError || 'Error al guardar'} · Reintentar
-                </span>
+                <span>Reintentar guardado</span>
               </button>
             )}
-          </div>
 
-          <div className="flex flex-wrap items-center justify-end gap-3 ml-auto">
             {currentUser?.role === 'admin' && (
               <>
                 <button
                   type="button"
                   onClick={() => setIsUsersModalOpen(true)}
-                  className="inline-flex items-center gap-1.5 text-slate-600 hover:text-slate-900 font-medium transition-colors cursor-pointer"
+                  className="text-neutral-600 hover:text-neutral-900 font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  <Users className="w-3.5 h-3.5" />
-                  <span>Usuarios</span>
+                  Usuarios
                 </button>
-                <span aria-hidden="true">·</span>
+                <button
+                  type="button"
+                  onClick={() => setIsSupabaseModalOpen(true)}
+                  className="text-neutral-600 hover:text-neutral-900 font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Base de datos
+                </button>
               </>
             )}
-            <button
-              type="button"
-              onClick={() => setIsSupabaseModalOpen(true)}
-              className={`inline-flex items-center gap-1.5 font-medium transition-colors cursor-pointer ${
-                supabaseConnected
-                  ? 'text-emerald-700 hover:text-emerald-800'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Database className="w-3.5 h-3.5" />
-              <span>{supabaseConnected ? 'Supabase activo' : 'Conectar Supabase'}</span>
-            </button>
-            <span aria-hidden="true">·</span>
-            <span className="inline-flex items-center gap-1.5">
-              <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-              <span>
-                {currentUser?.username
-                  ? `Usuario: ${currentUser.username}`
-                  : 'Sesión protegida'}
+
+            {currentUser?.username && (
+              <span className="hidden sm:inline text-neutral-500 font-mono text-[11px] whitespace-nowrap shrink-0">
+                {currentUser.username}
               </span>
-            </span>
-            <span aria-hidden="true">·</span>
+            )}
+
             <button
               type="button"
               onClick={() => void handleLogout()}
-              className="inline-flex items-center gap-1.5 text-slate-600 hover:text-rose-700 font-medium transition-colors cursor-pointer"
+              className="px-3 py-1.5 text-xs font-medium text-neutral-700 hover:text-neutral-900 bg-neutral-100 hover:bg-neutral-200/80 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <LogOut className="w-3.5 h-3.5" />
-              <span>Cerrar sesión</span>
+              Salir
             </button>
           </div>
         </div>
+      </header>
 
-        {/* Métricas y Resumen */}
+      {/* Contenido Principal */}
+      <main className="flex-1 max-w-[1280px] w-full mx-auto px-4 sm:px-6 py-6 space-y-5">
+        {/* Dashboard inicial */}
         <StatsCards
           contacts={contacts}
           currentFilter={currentFilter}
           onFilterChange={setCurrentFilter}
         />
 
-        {/* Paso 1: Importador de Datos (Con soporte para añadir múltiples planillas) */}
-        <DataImporter
-          onImportSuccess={handleImportSuccess}
-          defaultCountryCode={templateConfig.defaultCountryCode}
-          onCountryCodeChange={handleCountryCodeChange}
-          headers={headers}
-          currentMapping={currentMapping}
-          onMappingChange={handleMappingChange}
-          rawCsvText={rawCsvText}
-          importMode={importMode}
-          onImportModeChange={setImportMode}
-          totalContactsCount={contacts.length}
-          onClearContacts={handleClear}
-          onOpenAddContact={() => setIsAddContactOpen(true)}
-        />
+        {/* Herramientas operativas plegables */}
+        <div className="space-y-3">
+          <DataImporter
+            id="importar"
+            isExpanded={openSection.importer}
+            onToggleExpand={() =>
+              setOpenSection((prev) => ({ ...prev, importer: !prev.importer }))
+            }
+            onImportSuccess={handleImportSuccess}
+            defaultCountryCode={templateConfig.defaultCountryCode}
+            onCountryCodeChange={handleCountryCodeChange}
+            headers={headers}
+            currentMapping={currentMapping}
+            onMappingChange={handleMappingChange}
+            rawCsvText={rawCsvText}
+            importMode={importMode}
+            onImportModeChange={setImportMode}
+            totalContactsCount={contacts.length}
+            onClearContacts={handleClear}
+            onOpenAddContact={() => setIsAddContactOpen(true)}
+          />
 
-        {/* Paso 2: Editor de Mensaje y Vista Previa */}
-        <TemplateEditor
-          config={templateConfig}
-          onChangeConfig={setTemplateConfig}
-          selectedContact={selectedContact}
-          availableExtraColumns={extraColumns}
-          headers={headers}
-        />
+          <TemplateEditor
+            id="plantilla"
+            isExpanded={openSection.template}
+            onToggleExpand={() =>
+              setOpenSection((prev) => ({ ...prev, template: !prev.template }))
+            }
+            config={templateConfig}
+            onChangeConfig={setTemplateConfig}
+            selectedContact={selectedContact}
+            availableExtraColumns={extraColumns}
+            headers={headers}
+          />
 
-        {/* Integración Microsoft Teams Webhook */}
-        <TeamsWebhookPanel
-          config={teamsConfig}
-          onChangeConfig={handleChangeTeamsConfig}
-          selectedContact={selectedContact}
-          defaultEmpresa={templateConfig.empresa}
-        />
+          <TeamsWebhookPanel
+            id="teams"
+            isExpanded={openSection.teams}
+            onToggleExpand={() =>
+              setOpenSection((prev) => ({ ...prev, teams: !prev.teams }))
+            }
+            config={teamsConfig}
+            onChangeConfig={handleChangeTeamsConfig}
+            selectedContact={selectedContact}
+            defaultEmpresa={templateConfig.empresa}
+          />
+        </div>
 
-        {/* Paso 3: Tabla Interactiva con Envío a WhatsApp */}
+        {/* Tabla de Contactos */}
         <ContactsTable
+          id="contactos"
           contacts={contacts}
           templateConfig={templateConfig}
+          statusFilter={currentFilter}
+          onStatusFilterChange={setCurrentFilter}
           onCountryCodeChange={handleCountryCodeChange}
           onUpdateStatus={handleUpdateStatus}
           onBulkUpdateStatus={handleBulkUpdateStatus}
@@ -873,7 +939,6 @@ export default function App() {
           teamsStatuses={teamsStatuses}
           onNotifyTeams={handleNotifyTeams}
         />
-
       </main>
 
       {/* Modales */}

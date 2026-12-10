@@ -1,11 +1,10 @@
 import React from 'react';
-import { Users, Clock, CheckCircle2, AlertTriangle } from 'lucide-react';
 import { Contact } from '../types';
 
 interface StatsCardsProps {
   contacts: Contact[];
-  currentFilter: string;
-  onFilterChange: (filter: 'all' | 'Pendiente' | 'Enviado' | 'invalid') => void;
+  currentFilter: 'all' | 'Pendiente' | 'Enviado' | 'invalid' | 'Juan Construye' | 'Bosch & Cia';
+  onFilterChange: (filter: 'all' | 'Pendiente' | 'Enviado' | 'invalid' | 'Juan Construye' | 'Bosch & Cia') => void;
 }
 
 export const StatsCards: React.FC<StatsCardsProps> = ({
@@ -23,161 +22,96 @@ export const StatsCards: React.FC<StatsCardsProps> = ({
   const boschCount = contacts.filter((c) => c.empresa === 'Bosch & Cia').length;
 
   return (
-    <div className="grid grid-cols-2 md:grid-cols-4 gap-3.5">
-      {/* Total */}
+    <section
+      id="panel"
+      aria-label="Resumen de contactos"
+      className="grid grid-cols-2 lg:grid-cols-4 bg-white border border-neutral-200 rounded-lg divide-y lg:divide-y-0 lg:divide-x divide-neutral-200 overflow-hidden"
+    >
       <button
         type="button"
         onClick={() => onFilterChange('all')}
-        className={`text-left p-4 rounded-xl border transition-all ${
-          currentFilter === 'all'
-            ? 'bg-slate-900 text-white border-slate-900 shadow-sm'
-            : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-900'
+        className={`relative text-left px-5 py-4 transition-colors cursor-pointer ${
+          currentFilter === 'all' ? 'bg-neutral-50/90' : 'hover:bg-neutral-50/60'
         }`}
       >
-        <div className="flex items-center justify-between">
-          <span
-            className={`text-xs font-semibold uppercase tracking-wider ${
-              currentFilter === 'all' ? 'text-slate-300' : 'text-slate-500'
-            }`}
-          >
-            Total Clientes
-          </span>
-          <Users
-            className={`w-4 h-4 ${
-              currentFilter === 'all' ? 'text-slate-300' : 'text-slate-400'
-            }`}
-          />
-        </div>
-        <div className="mt-2 flex items-baseline gap-2">
-          <span className="text-2xl font-bold">{total}</span>
-          <span
-            className={`text-xs ${
-              currentFilter === 'all' ? 'text-slate-300' : 'text-slate-500'
-            }`}
-          >
-            registros
-          </span>
-        </div>
-        {(jcCount > 0 || boschCount > 0) && (
-          <div className="mt-1 flex items-center gap-1.5 text-[11px] font-medium">
-            <span className={currentFilter === 'all' ? 'text-amber-300' : 'text-amber-800'}>
-              JC: {jcCount}
-            </span>
-            <span className={currentFilter === 'all' ? 'text-slate-600' : 'text-slate-300'}>•</span>
-            <span className={currentFilter === 'all' ? 'text-blue-300' : 'text-blue-800'}>
-              Bosch: {boschCount}
-            </span>
-          </div>
+        {currentFilter === 'all' && (
+          <span className="absolute inset-x-0 top-0 h-0.5 bg-[#111827]" aria-hidden="true" />
         )}
+        <div className="text-xs font-medium text-neutral-500">Total clientes</div>
+        <div className="mt-1.5 flex items-baseline justify-between gap-2">
+          <span className="text-2xl font-semibold tracking-tight text-neutral-900 font-mono tabular-nums">
+            {total}
+          </span>
+          {(jcCount > 0 || boschCount > 0) && (
+            <span className="text-[11px] font-mono tabular-nums text-neutral-500">
+              <span className="text-[#0057D9] font-medium">JC {jcCount}</span>
+              <span className="mx-1 text-neutral-300" aria-hidden="true">/</span>
+              <span className="text-[#E20015] font-medium">Bosch {boschCount}</span>
+            </span>
+          )}
+        </div>
       </button>
 
-      {/* Pendientes */}
       <button
         type="button"
         onClick={() => onFilterChange('Pendiente')}
-        className={`text-left p-4 rounded-xl border transition-all ${
-          currentFilter === 'Pendiente'
-            ? 'bg-amber-500 text-white border-amber-600 shadow-sm'
-            : 'bg-white hover:bg-amber-50/50 border-slate-200 text-slate-900'
+        className={`relative text-left px-5 py-4 transition-colors cursor-pointer ${
+          currentFilter === 'Pendiente' ? 'bg-amber-50/40' : 'hover:bg-neutral-50/60'
         }`}
       >
-        <div className="flex items-center justify-between">
-          <span
-            className={`text-xs font-semibold uppercase tracking-wider ${
-              currentFilter === 'Pendiente' ? 'text-amber-100' : 'text-amber-600'
-            }`}
-          >
-            Pendientes
-          </span>
-          <Clock
-            className={`w-4 h-4 ${
-              currentFilter === 'Pendiente' ? 'text-amber-100' : 'text-amber-500'
-            }`}
-          />
-        </div>
-        <div className="mt-2 flex items-baseline gap-2">
-          <span className="text-2xl font-bold">{pendientes}</span>
-          <span
-            className={`text-xs ${
-              currentFilter === 'Pendiente' ? 'text-amber-100' : 'text-slate-500'
-            }`}
-          >
-            por avisar
+        {currentFilter === 'Pendiente' && (
+          <span className="absolute inset-x-0 top-0 h-0.5 bg-amber-600" aria-hidden="true" />
+        )}
+        <div className="text-xs font-medium text-neutral-500">Pendientes</div>
+        <div className="mt-1.5 flex items-baseline gap-2">
+          <span className="text-2xl font-semibold tracking-tight text-neutral-900 font-mono tabular-nums">
+            {pendientes}
           </span>
         </div>
       </button>
 
-      {/* Enviados */}
       <button
         type="button"
         onClick={() => onFilterChange('Enviado')}
-        className={`text-left p-4 rounded-xl border transition-all ${
-          currentFilter === 'Enviado'
-            ? 'bg-emerald-600 text-white border-emerald-700 shadow-sm'
-            : 'bg-white hover:bg-emerald-50/50 border-slate-200 text-slate-900'
+        className={`relative text-left px-5 py-4 transition-colors cursor-pointer ${
+          currentFilter === 'Enviado' ? 'bg-emerald-50/40' : 'hover:bg-neutral-50/60'
         }`}
       >
-        <div className="flex items-center justify-between">
-          <span
-            className={`text-xs font-semibold uppercase tracking-wider ${
-              currentFilter === 'Enviado' ? 'text-emerald-100' : 'text-emerald-600'
-            }`}
-          >
-            Notificados
+        {currentFilter === 'Enviado' && (
+          <span className="absolute inset-x-0 top-0 h-0.5 bg-emerald-600" aria-hidden="true" />
+        )}
+        <div className="text-xs font-medium text-neutral-500">Notificados</div>
+        <div className="mt-1.5 flex items-baseline gap-2">
+          <span className="text-2xl font-semibold tracking-tight text-neutral-900 font-mono tabular-nums">
+            {enviados}
           </span>
-          <CheckCircle2
-            className={`w-4 h-4 ${
-              currentFilter === 'Enviado' ? 'text-emerald-100' : 'text-emerald-500'
-            }`}
-          />
-        </div>
-        <div className="mt-2 flex items-baseline gap-2">
-          <span className="text-2xl font-bold">{enviados}</span>
-          <span
-            className={`text-xs ${
-              currentFilter === 'Enviado' ? 'text-emerald-100' : 'text-slate-500'
-            }`}
-          >
-            ({percentageSent}%)
+          <span className="text-xs font-mono tabular-nums text-emerald-700 font-medium">
+            {percentageSent}%
           </span>
         </div>
       </button>
 
-      {/* Inválidos */}
       <button
         type="button"
         onClick={() => onFilterChange('invalid')}
-        className={`text-left p-4 rounded-xl border transition-all ${
-          currentFilter === 'invalid'
-            ? 'bg-rose-600 text-white border-rose-700 shadow-sm'
-            : 'bg-white hover:bg-rose-50/50 border-slate-200 text-slate-900'
+        className={`relative text-left px-5 py-4 transition-colors cursor-pointer ${
+          currentFilter === 'invalid' ? 'bg-rose-50/40' : 'hover:bg-neutral-50/60'
         }`}
       >
-        <div className="flex items-center justify-between">
+        {currentFilter === 'invalid' && (
+          <span className="absolute inset-x-0 top-0 h-0.5 bg-[#E20015]" aria-hidden="true" />
+        )}
+        <div className="text-xs font-medium text-neutral-500">Teléfonos inválidos</div>
+        <div className="mt-1.5 flex items-baseline gap-2">
           <span
-            className={`text-xs font-semibold uppercase tracking-wider ${
-              currentFilter === 'invalid' ? 'text-rose-100' : 'text-rose-600'
+            className={`text-2xl font-semibold tracking-tight font-mono tabular-nums ${
+              invalidos > 0 ? 'text-[#E20015]' : 'text-neutral-900'
             }`}
           >
-            Tel. con Error
-          </span>
-          <AlertTriangle
-            className={`w-4 h-4 ${
-              currentFilter === 'invalid' ? 'text-rose-100' : 'text-rose-500'
-            }`}
-          />
-        </div>
-        <div className="mt-2 flex items-baseline gap-2">
-          <span className="text-2xl font-bold">{invalidos}</span>
-          <span
-            className={`text-xs ${
-              currentFilter === 'invalid' ? 'text-rose-100' : 'text-slate-500'
-            }`}
-          >
-            a corregir
+            {invalidos}
           </span>
         </div>
       </button>
-    </div>
+    </section>
   );
 };

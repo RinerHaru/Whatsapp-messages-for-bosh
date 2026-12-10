@@ -1,19 +1,12 @@
-import React, { useRef } from 'react';
-import { 
-  MessageSquare, 
-  RotateCcw, 
-  Clock, 
-  Store, 
-  Building2,
-  CheckCheck, 
-  Eye, 
-  Tag, 
-  Sparkles 
-} from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import { ChevronDown, ChevronUp, RotateCcw, CheckCheck } from 'lucide-react';
 import { Contact, TemplateConfig } from '../types';
 import { formatMessage, DEFAULT_TEMPLATE } from '../utils/messageFormatter';
 
 interface TemplateEditorProps {
+  id?: string;
+  isExpanded?: boolean;
+  onToggleExpand?: () => void;
   config: TemplateConfig;
   onChangeConfig: (newConfig: TemplateConfig) => void;
   selectedContact?: Contact;
@@ -22,12 +15,19 @@ interface TemplateEditorProps {
 }
 
 export const TemplateEditor: React.FC<TemplateEditorProps> = ({
+  id,
+  isExpanded: controlledExpanded,
+  onToggleExpand,
   config,
   onChangeConfig,
   selectedContact,
   availableExtraColumns = [],
   headers = [],
 }) => {
+  const [internalExpanded, setInternalExpanded] = useState(false);
+  const isExpanded = controlledExpanded !== undefined ? controlledExpanded : internalExpanded;
+  const toggleExpanded = onToggleExpand || (() => setInternalExpanded((prev) => !prev));
+
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   const mockContact: Contact = selectedContact || {
@@ -44,7 +44,7 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
       'Nro de Remito': '18178573',
       'Nro Factura': '131059983',
       'Fecha de entrega de la línea': '16/9/2026',
-      'Vendedor': '114 Laura Ravera',
+      Vendedor: '114 Laura Ravera',
       'Dir Entrega Factura': 'Calle 30 Las Focas, Punta del Este',
     },
   };
@@ -60,7 +60,6 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
     const updated = current.substring(0, start) + tag + current.substring(end);
     onChangeConfig({ ...config, template: updated });
 
-    // Devolver el foco
     setTimeout(() => {
       textarea.focus();
       textarea.setSelectionRange(start + tag.length, start + tag.length);
@@ -81,285 +80,199 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
     });
   };
 
-  // Combinar columnas de la planilla para que el usuario pueda insertar cualquier dato
   const allSheetColumns = Array.from(new Set([...headers, ...availableExtraColumns]));
 
   return (
-    <div className="bg-white rounded-2xl p-5 sm:p-6 border border-slate-200 shadow-xs space-y-5">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
-        <div>
-          <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-            <span className="w-6 h-6 rounded-md bg-emerald-100 text-emerald-700 flex items-center justify-center text-xs font-bold">
-              2
-            </span>
-            Editor de Mensaje & Variables Dinámicas
+    <section
+      id={id}
+      className="bg-white border border-neutral-200 rounded-lg overflow-hidden"
+    >
+      <div
+        onClick={toggleExpanded}
+        className="px-5 py-3.5 flex items-center justify-between gap-4 cursor-pointer hover:bg-neutral-50/70 transition-colors"
+      >
+        <div className="flex items-center gap-3 min-w-0">
+          <h2 className="text-sm font-semibold text-neutral-900 whitespace-nowrap">
+            Plantilla de mensaje
           </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Personaliza el texto con variables automáticas para cada fila de tu archivo
-          </p>
+          <span className="text-xs text-neutral-500 truncate">
+            {config.tienda || 'Mensaje WhatsApp'}
+          </span>
         </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={handleReset}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors self-start sm:self-auto"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            Restablecer Plantilla
-          </button>
-        </div>
+        <span className="text-neutral-400 shrink-0">
+          {isExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+        </span>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        
-        {/* Columna Izquierda: Editor */}
-        <div className="lg:col-span-7 space-y-4">
-          
-          {/* Etiquetas dinámicas clickeables */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between text-xs text-slate-500">
-              <span className="font-semibold text-slate-700 flex items-center gap-1">
-                <Tag className="w-3.5 h-3.5 text-emerald-600" />
-                Variables Principales (Clic para insertar):
-              </span>
-              <span className="text-[11px] text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded font-medium">
-                Se reemplaza por cliente
-              </span>
-            </div>
-            
-            {/* Variables núcleo */}
-            <div className="flex flex-wrap gap-1.5">
-              <button
-                type="button"
-                onClick={() => insertTag('{nombre}')}
-                className="px-2.5 py-1 text-xs font-mono font-medium bg-emerald-50 text-emerald-800 hover:bg-emerald-100 border border-emerald-200 rounded-md transition-colors"
-                title={`Nombre del cliente (ej: ${mockContact.nombre})`}
-              >
-                {'{nombre}'}
-              </button>
-              <button
-                type="button"
-                onClick={() => insertTag('{pedido}')}
-                className="px-2.5 py-1 text-xs font-mono font-medium bg-emerald-50 text-emerald-800 hover:bg-emerald-100 border border-emerald-200 rounded-md transition-colors"
-                title={`Remito / Pedido principal (ej: ${mockContact.pedido})`}
-              >
-                {'{pedido}'}
-              </button>
-              <button
-                type="button"
-                onClick={() => insertTag('{empresa}')}
-                className="px-2.5 py-1 text-xs font-mono font-medium bg-amber-50 text-amber-900 hover:bg-amber-100 border border-amber-300 rounded-md transition-colors inline-flex items-center gap-1"
-                title={`Empresa asignada: ${mockContact.empresa || config.empresa || 'Juan Construye / Bosch & Cia'}`}
-              >
-                <Building2 className="w-3 h-3 text-amber-600" />
-                <span>{'{empresa}'}</span>
-                <span className="text-[10px] text-amber-700 font-sans font-normal">
-                  ({mockContact.empresa || config.empresa || 'Empresa'})
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => insertTag('{tienda}')}
-                className="px-2.5 py-1 text-xs font-mono font-medium bg-slate-100 text-slate-800 hover:bg-slate-200 border border-slate-200 rounded-md transition-colors inline-flex items-center gap-1"
-                title={`Dirección o nombre del local/tienda: ${config.tienda}`}
-              >
-                <Store className="w-3 h-3 text-slate-500" />
-                <span>{'{tienda}'}</span>
-                <span className="text-[10px] text-slate-500 font-sans font-normal truncate max-w-[80px]">
-                  (Local)
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => insertTag('{horario}')}
-                className="px-2.5 py-1 text-xs font-mono font-medium bg-slate-100 text-slate-800 hover:bg-slate-200 border border-slate-200 rounded-md transition-colors"
-                title={`Horario de atención: ${config.horario}`}
-              >
-                {'{horario}'}
-              </button>
-            </div>
+      {isExpanded && (
+        <div className="px-5 pb-5 pt-4 border-t border-neutral-200 space-y-5 text-xs">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <div className="lg:col-span-7 space-y-4">
+              {/* Variables disponibles */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium text-neutral-700">Variables</span>
+                  <button
+                    type="button"
+                    onClick={handleReset}
+                    className="inline-flex items-center gap-1 text-xs font-medium text-neutral-500 hover:text-neutral-900 transition-colors cursor-pointer"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>Restablecer</span>
+                  </button>
+                </div>
 
-            {/* Columnas específicas de la planilla del usuario */}
-            {allSheetColumns.length > 0 && (
-              <div className="pt-2 border-t border-slate-100">
-                <span className="text-[11px] font-semibold text-slate-500 block mb-1.5">
-                  Columnas detectadas en tu planilla:
-                </span>
-                <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto pr-1">
-                  {allSheetColumns.map((col) => {
-                    const sampleVal = mockContact.datosExtra?.[col] || (col === mockContact.pedido ? mockContact.pedido : '');
-                    return (
-                      <button
-                        key={col}
-                        type="button"
-                        onClick={() => insertTag(`{${col}}`)}
-                        className="group inline-flex items-center gap-1 px-2.5 py-1 text-xs font-mono font-medium bg-indigo-50/80 text-indigo-900 hover:bg-indigo-100 border border-indigo-200 rounded-md transition-colors"
-                        title={sampleVal ? `Columna "${col}": ${sampleVal}` : `Insertar {${col}}`}
-                      >
-                        <span>{`{${col}}`}</span>
-                        {sampleVal && (
-                          <span className="text-[10px] text-indigo-500 font-sans truncate max-w-[90px]">
-                            ({sampleVal})
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
+                <div className="flex flex-wrap gap-1.5">
+                  {['{nombre}', '{pedido}', '{empresa}', '{tienda}', '{horario}'].map((tag) => (
+                    <button
+                      key={tag}
+                      type="button"
+                      onClick={() => insertTag(tag)}
+                      className="px-2 py-1 text-xs font-mono bg-neutral-100 hover:bg-neutral-200 text-neutral-800 rounded transition-colors cursor-pointer"
+                    >
+                      {tag}
+                    </button>
+                  ))}
+                  {allSheetColumns.map((col) => (
+                    <button
+                      key={col}
+                      type="button"
+                      onClick={() => insertTag(`{${col}}`)}
+                      className="px-2 py-1 text-xs font-mono bg-white hover:bg-neutral-100 text-neutral-700 border border-neutral-200 rounded transition-colors cursor-pointer"
+                    >
+                      {`{${col}}`}
+                    </button>
+                  ))}
                 </div>
               </div>
-            )}
-          </div>
 
-          {/* Textarea */}
-          <div className="relative">
-            <textarea
-              ref={textareaRef}
-              rows={4}
-              value={config.template}
-              onChange={(e) => onChangeConfig({ ...config, template: e.target.value })}
-              className="w-full text-sm p-3.5 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 font-sans leading-relaxed text-slate-800 bg-white shadow-2xs"
-              placeholder="Escribe la plantilla del mensaje aquí..."
-            />
-            <span className="absolute bottom-2.5 right-3 text-[11px] text-slate-400">
-              {config.template.length} caracteres
-            </span>
-          </div>
+              {/* Textarea */}
+              <div className="relative">
+                <textarea
+                  ref={textareaRef}
+                  rows={4}
+                  value={config.template}
+                  onChange={(e) => onChangeConfig({ ...config, template: e.target.value })}
+                  className="w-full text-sm p-3 border border-neutral-300 rounded-md focus:outline-none focus:ring-2 focus:ring-[#0057D9]/25 focus:border-[#0057D9] leading-relaxed text-neutral-900 bg-white"
+                  placeholder="Escribe la plantilla del mensaje..."
+                />
+                <span className="absolute bottom-2 right-2.5 text-[11px] font-mono tabular-nums text-neutral-400">
+                  {config.template.length}
+                </span>
+              </div>
 
-          {/* Plantillas sugeridas rápidas */}
-          <div className="flex items-center gap-2 pt-1">
-            <span className="text-[11px] font-semibold text-slate-500 flex items-center gap-1">
-              <Sparkles className="w-3 h-3 text-amber-500" />
-              Sugerencias:
-            </span>
-            <div className="flex flex-wrap gap-1.5">
-              <button
-                type="button"
-                onClick={() => applyTemplatePreset('¡Hola {nombre}! 👋 Te contactamos de parte de {empresa} para coordinar la entrega de tu remito N° {pedido}.')}
-                className="text-[11px] text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-200 px-2 py-0.5 rounded transition font-medium"
-              >
-                🏢 Con Empresa ({'{empresa}'})
-              </button>
-              <button
-                type="button"
-                onClick={() => applyTemplatePreset('¡Hola {nombre}! 👋 Te avisamos que tu remito N° {pedido} ya está listo para despacho.')}
-                className="text-[11px] text-slate-600 bg-slate-100 hover:bg-slate-200 px-2 py-0.5 rounded transition"
-              >
-                Remito / Despacho
-              </button>
-              {allSheetColumns.some(c => c.toLowerCase().includes('factura')) && (
+              {/* Modelos rápidos */}
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[11px] text-neutral-500">Modelos:</span>
                 <button
                   type="button"
-                  onClick={() => applyTemplatePreset('¡Hola {nombre}! Te confirmamos el remito {pedido} correspondiente a la factura {factura}.')}
-                  className="text-[11px] text-slate-600 bg-slate-100 hover:bg-slate-200 px-2 py-0.5 rounded transition"
+                  onClick={() =>
+                    applyTemplatePreset(
+                      'Hola {nombre}, te contactamos de {empresa} para coordinar la entrega de tu remito N° {pedido}.'
+                    )
+                  }
+                  className="text-[11px] text-neutral-700 hover:text-neutral-900 bg-neutral-100 hover:bg-neutral-200 px-2.5 py-1 rounded transition-colors cursor-pointer"
                 >
-                  Remito + Factura
+                  Con empresa
                 </button>
-              )}
-            </div>
-          </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    applyTemplatePreset(
+                      'Hola {nombre}, te avisamos que tu remito N° {pedido} ya está listo para despacho.'
+                    )
+                  }
+                  className="text-[11px] text-neutral-700 hover:text-neutral-900 bg-neutral-100 hover:bg-neutral-200 px-2.5 py-1 rounded transition-colors cursor-pointer"
+                >
+                  Remito / Despacho
+                </button>
+                {allSheetColumns.some((c) => c.toLowerCase().includes('factura')) && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      applyTemplatePreset(
+                        'Hola {nombre}, confirmamos el remito {pedido} correspondiente a la factura {factura}.'
+                      )
+                    }
+                    className="text-[11px] text-neutral-700 hover:text-neutral-900 bg-neutral-100 hover:bg-neutral-200 px-2.5 py-1 rounded transition-colors cursor-pointer"
+                  >
+                    Remito + Factura
+                  </button>
+                )}
+              </div>
 
-          {/* Configuración rápida de Empresa, Horario y Tienda */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1 flex items-center gap-1.5">
-                <Building2 className="w-3.5 h-3.5 text-amber-600" />
-                Empresa ({'{empresa}'}):
-              </label>
-              <input
-                type="text"
-                value={config.empresa || ''}
-                onChange={(e) => onChangeConfig({ ...config, empresa: e.target.value })}
-                placeholder="Juan Construye / Bosch & Cia"
-                title="Se autodetecta automáticamente por remito; puedes definir un valor por defecto aquí"
-                className="w-full text-xs px-3 py-2 border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
-              />
+              {/* Valores por defecto */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+                <div>
+                  <label className="block text-[11px] font-medium text-neutral-600 mb-1">
+                    Empresa predeterminada
+                  </label>
+                  <input
+                    type="text"
+                    value={config.empresa || ''}
+                    onChange={(e) => onChangeConfig({ ...config, empresa: e.target.value })}
+                    placeholder="Juan Construye / Bosch & Cia"
+                    className="w-full text-xs px-2.5 py-1.5 border border-neutral-300 rounded-md bg-white focus:outline-none focus:ring-2 focus:ring-[#0057D9]/25 focus:border-[#0057D9]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-medium text-neutral-600 mb-1">
+                    Horario
+                  </label>
+                  <input
+                    type="text"
+                    value={config.horario}
+                    onChange={(e) => onChangeConfig({ ...config, horario: e.target.value })}
+                    placeholder="Lun a Vie de 09:00 a 19:00 hs"
+                    className="w-full text-xs px-2.5 py-1.5 border border-neutral-300 rounded-md bg-white focus:outline-none focus:ring-2 focus:ring-[#0057D9]/25 focus:border-[#0057D9]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-medium text-neutral-600 mb-1">
+                    Local
+                  </label>
+                  <input
+                    type="text"
+                    value={config.tienda}
+                    onChange={(e) => onChangeConfig({ ...config, tienda: e.target.value })}
+                    placeholder="Depósito Lussich"
+                    className="w-full text-xs px-2.5 py-1.5 border border-neutral-300 rounded-md bg-white focus:outline-none focus:ring-2 focus:ring-[#0057D9]/25 focus:border-[#0057D9]"
+                  />
+                </div>
+              </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1 flex items-center gap-1.5">
-                <Clock className="w-3.5 h-3.5 text-slate-500" />
-                Horario ({'{horario}'}):
-              </label>
-              <input
-                type="text"
-                value={config.horario}
-                onChange={(e) => onChangeConfig({ ...config, horario: e.target.value })}
-                placeholder="Lun a Vie de 09:00 a 19:00 hs"
-                className="w-full text-xs px-3 py-2 border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
-              />
-            </div>
+            {/* Vista previa */}
+            <div className="lg:col-span-5 flex flex-col">
+              <div className="text-xs font-medium text-neutral-600 mb-2 flex items-center justify-between">
+                <span>Vista previa</span>
+                <span className="text-[11px] text-neutral-400 truncate max-w-[180px]">
+                  {mockContact.nombre}
+                </span>
+              </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1 flex items-center gap-1.5">
-                <Store className="w-3.5 h-3.5 text-slate-500" />
-                Local / Dirección ({'{tienda}'}):
-              </label>
-              <input
-                type="text"
-                value={config.tienda}
-                onChange={(e) => onChangeConfig({ ...config, tienda: e.target.value })}
-                placeholder="Sucursal Central / Depósito Lussich"
-                className="w-full text-xs px-3 py-2 border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
-              />
+              <div className="flex-1 rounded-md bg-[#EAE6DF] border border-neutral-200 p-4 flex flex-col justify-between">
+                <div className="bg-[#075E54] text-white px-3 py-2 rounded text-xs font-medium truncate mb-3">
+                  {mockContact.nombre}
+                </div>
+
+                <div className="self-end max-w-[92%] bg-white rounded-md p-3 border border-neutral-200/80">
+                  <p className="text-xs text-neutral-800 whitespace-pre-wrap leading-relaxed">
+                    {previewText}
+                  </p>
+                  <div className="mt-1 flex items-center justify-end gap-1 text-[10px] font-mono tabular-nums text-neutral-400">
+                    <span>10:42</span>
+                    <CheckCheck className="w-3 h-3 text-sky-600" />
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         </div>
-
-        {/* Columna Derecha: Vista Previa Simulada de WhatsApp */}
-        <div className="lg:col-span-5 flex flex-col">
-          <div className="text-xs font-semibold text-slate-700 mb-2 flex items-center justify-between">
-            <span className="flex items-center gap-1.5">
-              <Eye className="w-3.5 h-3.5 text-emerald-600" />
-              Vista Previa en Vivo de WhatsApp:
-            </span>
-            <span className="text-[11px] text-slate-400 font-normal truncate max-w-[160px]">
-              Cliente: {mockContact.nombre}
-            </span>
-          </div>
-
-          {/* Marco estilo teléfono / WhatsApp Web chat */}
-          <div className="flex-1 rounded-xl bg-[#E5DDD5] border border-[#d1c7bc] p-4 flex flex-col justify-between relative overflow-hidden shadow-inner">
-            {/* Patrón de fondo sutil */}
-            <div 
-              className="absolute inset-0 opacity-[0.06] pointer-events-none"
-              style={{
-                backgroundImage: `radial-gradient(#000 1px, transparent 1px)`,
-                backgroundSize: '16px 16px',
-              }}
-            />
-
-            {/* Cabecera del chat simulado */}
-            <div className="relative z-10 bg-[#075E54] text-white px-3 py-2 rounded-lg flex items-center gap-2.5 shadow-xs mb-3">
-              <div className="w-7 h-7 rounded-full bg-emerald-400/30 text-white flex items-center justify-center font-bold text-xs">
-                {mockContact.nombre.charAt(0)}
-              </div>
-              <div className="leading-tight flex-1 min-w-0">
-                <p className="text-xs font-semibold truncate">{mockContact.nombre}</p>
-                <p className="text-[10px] text-emerald-200 truncate">en línea</p>
-              </div>
-            </div>
-
-            {/* Burbuja de mensaje simulada */}
-            <div className="relative z-10 self-end max-w-[90%] bg-white rounded-lg rounded-tr-xs p-3 shadow-sm border border-slate-200/60">
-              <p className="text-xs text-slate-800 whitespace-pre-wrap leading-relaxed">
-                {previewText}
-              </p>
-              <div className="mt-1.5 flex items-center justify-end gap-1 text-[10px] text-slate-400">
-                <span>10:42</span>
-                <CheckCheck className="w-3 h-3 text-sky-500" />
-              </div>
-            </div>
-
-            <div className="relative z-10 mt-3 pt-2 border-t border-[#d1c7bc]/50 text-center">
-              <span className="text-[10px] text-slate-500">
-                Al hacer clic en "Enviar", se abrirá WhatsApp con este texto codificado
-              </span>
-            </div>
-          </div>
-        </div>
-
-      </div>
-    </div>
+      )}
+    </section>
   );
 };

@@ -1,8 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Lock, Eye, EyeOff, AlertCircle, ShieldAlert, Loader2, Clock, Database } from 'lucide-react';
+import { Eye, EyeOff, Loader2 } from 'lucide-react';
 import { AuthenticatedUser, loginWithCredentials, LoginResult } from '../utils/authClient';
-import { SupabaseSetupModal } from './SupabaseSetupModal';
-import { getSupabaseConnection, hasSupabaseConnection } from '../utils/supabaseConfig';
 
 interface LoginScreenProps {
   onLoginSuccess: (sessionMeta: {
@@ -11,16 +9,6 @@ interface LoginScreenProps {
     user?: AuthenticatedUser;
   }) => void | Promise<void>;
   noticeMessage?: string | null;
-}
-
-function getSupabaseHostLabel(): string {
-  const cfg = getSupabaseConnection();
-  if (!cfg.url) return '';
-  try {
-    return new URL(cfg.url).hostname;
-  } catch {
-    return cfg.url;
-  }
 }
 
 function formatCountdown(seconds: number): string {
@@ -41,9 +29,6 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   const [remainingAttempts, setRemainingAttempts] = useState<number | null>(null);
   const [lockedUntil, setLockedUntil] = useState<number | null>(null);
   const [secondsLeft, setSecondsLeft] = useState<number>(0);
-  const [isSupabaseModalOpen, setIsSupabaseModalOpen] = useState(false);
-  const [supabaseHost, setSupabaseHost] = useState<string>(() => getSupabaseHostLabel());
-  const [supabaseConnected, setSupabaseConnected] = useState<boolean>(() => hasSupabaseConnection());
 
   useEffect(() => {
     if (!lockedUntil) {
@@ -78,7 +63,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
 
     const cleanUsername = username.trim();
     if (!cleanUsername || !password) {
-      setErrorMessage('Ingresa tu usuario y contraseña para continuar.');
+      setErrorMessage('Ingresa usuario y contraseña.');
       return;
     }
 
@@ -99,7 +84,6 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
         return;
       }
 
-      // Limpiar contraseña ante fallo
       setPassword('');
 
       if (result.locked) {
@@ -109,8 +93,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
         setLockedUntil(until);
         setRemainingAttempts(0);
         setErrorMessage(
-          result.error ||
-            'Se alcanzó el límite de intentos fallidos. Acceso bloqueado temporalmente.'
+          result.error || 'Acceso bloqueado temporalmente por seguridad.'
         );
       } else {
         setRemainingAttempts(
@@ -127,171 +110,146 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-800 flex items-center justify-center px-4 py-10 font-sans antialiased">
-      <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl shadow-sm p-7 sm:p-8 space-y-6">
-        <div className="space-y-2 text-center">
-          <div className="w-12 h-12 rounded-xl bg-slate-900 text-white flex items-center justify-center mx-auto">
-            <Lock className="w-5 h-5" />
-          </div>
-          <h1 className="text-xl font-bold text-slate-900 tracking-tight">
-            Acceso Protegido
-          </h1>
-          <p className="text-sm text-slate-500">
-            Inicia sesión para acceder a la gestión de clientes y envíos.
-          </p>
+    <div className="min-h-screen bg-[#F8F9FA] text-[#111827] flex items-center justify-center px-4 py-12">
+      <div className="w-full max-w-[400px] bg-white border border-neutral-200 rounded-lg overflow-hidden">
+        <div className="grid grid-cols-2 h-1">
+          <div className="bg-[#E20015]" />
+          <div className="bg-[#0057D9]" />
         </div>
 
-        {noticeMessage && !errorMessage && !isLocked && (
-          <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-800 flex items-start gap-2">
-            <Clock className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
-            <span>{noticeMessage}</span>
-          </div>
-        )}
+        <div className="px-7 pt-7 pb-6 border-b border-neutral-200 flex items-center justify-between gap-4">
+          <img
+            src="/assets/aistudio/1642186059057_f9ad7533.jpeg"
+            alt="Bosch & Cia"
+            referrerPolicy="no-referrer"
+            className="h-8 w-auto object-contain"
+          />
+          <span className="h-6 w-px bg-neutral-200 shrink-0" aria-hidden="true" />
+          <img
+            src="/assets/aistudio/images_a385c2dc.png"
+            alt="Juan Construye"
+            referrerPolicy="no-referrer"
+            className="h-9 w-auto rounded object-contain"
+          />
+        </div>
 
-        {isLocked ? (
-          <div className="p-4 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-800 space-y-2">
-            <div className="flex items-start gap-2 font-semibold">
-              <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
-              <span>Acceso bloqueado temporalmente por límite de intentos</span>
-            </div>
-            <p className="text-rose-700 leading-relaxed">
-              Por seguridad, se deshabilitó temporalmente el inicio de sesión tras superar el máximo de intentos fallidos.
-            </p>
-            <div className="pt-1 font-mono text-sm font-bold text-rose-900 tabular-nums">
-              Disponible nuevamente en: {formatCountdown(secondsLeft)}
-            </div>
+        <div className="p-7 space-y-5">
+          <div>
+            <h1 className="text-lg font-semibold tracking-tight text-neutral-900">
+              Iniciar sesión
+            </h1>
           </div>
-        ) : (
-          errorMessage && (
-            <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-700 flex items-start gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-500" />
-              <div className="space-y-1">
+
+          {noticeMessage && !errorMessage && !isLocked && (
+            <div className="px-3.5 py-2.5 bg-amber-50 border border-amber-200 rounded-md text-xs text-amber-900">
+              {noticeMessage}
+            </div>
+          )}
+
+          {isLocked ? (
+            <div className="px-3.5 py-3 bg-rose-50 border border-rose-200 rounded-md text-xs text-rose-900 space-y-1.5">
+              <div className="font-semibold">Acceso bloqueado temporalmente</div>
+              <div className="font-mono text-sm font-semibold tabular-nums">
+                Reintentar en {formatCountdown(secondsLeft)}
+              </div>
+            </div>
+          ) : (
+            errorMessage && (
+              <div className="px-3.5 py-2.5 bg-rose-50 border border-rose-200 rounded-md text-xs text-rose-800 space-y-0.5">
                 <div>{errorMessage}</div>
                 {remainingAttempts !== null && remainingAttempts > 0 && (
-                  <div className="font-semibold text-rose-800">
-                    Intentos restantes antes del bloqueo: {remainingAttempts}
+                  <div className="font-mono text-[11px] font-medium tabular-nums text-rose-900">
+                    Intentos restantes: {remainingAttempts}
                   </div>
                 )}
               </div>
-            </div>
-          )
-        )}
+            )
+          )}
 
-        <form onSubmit={handleSubmit} className="space-y-4" autoComplete="on">
-          <div className="space-y-1.5">
-            <label
-              htmlFor="login-username"
-              className="block text-xs font-semibold text-slate-700"
-            >
-              Usuario
-            </label>
-            <input
-              id="login-username"
-              name="username"
-              type="text"
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              disabled={isSubmitting || isLocked}
-              autoComplete="username"
-              autoCapitalize="none"
-              autoCorrect="off"
-              spellCheck={false}
-              required
-              className="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:border-emerald-600 disabled:bg-slate-100 disabled:text-slate-400"
-            />
-          </div>
-
-          <div className="space-y-1.5">
-            <label
-              htmlFor="login-password"
-              className="block text-xs font-semibold text-slate-700"
-            >
-              Contraseña
-            </label>
-            <div className="relative">
+          <form onSubmit={handleSubmit} className="space-y-4" autoComplete="on">
+            <div className="space-y-1.5">
+              <label
+                htmlFor="login-username"
+                className="block text-xs font-medium text-neutral-700"
+              >
+                Usuario
+              </label>
               <input
-                id="login-password"
-                name="password"
-                type={showPassword ? 'text' : 'password'}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
+                id="login-username"
+                name="username"
+                type="text"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
                 disabled={isSubmitting || isLocked}
-                autoComplete="current-password"
+                autoComplete="username"
                 autoCapitalize="none"
                 autoCorrect="off"
                 spellCheck={false}
                 required
-                className="w-full pl-3.5 pr-10 py-2.5 text-sm bg-white border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:border-emerald-600 disabled:bg-slate-100 disabled:text-slate-400"
+                className="w-full px-3 py-2 text-sm bg-white border border-neutral-300 rounded-md text-neutral-900 focus:outline-none focus:ring-2 focus:ring-[#0057D9]/25 focus:border-[#0057D9] disabled:bg-neutral-100 disabled:text-neutral-400"
               />
-              <button
-                type="button"
-                onClick={() => setShowPassword((prev) => !prev)}
-                disabled={isSubmitting || isLocked}
-                aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 transition-colors"
-              >
-                {showPassword ? (
-                  <EyeOff className="w-4 h-4" />
-                ) : (
-                  <Eye className="w-4 h-4" />
-                )}
-              </button>
             </div>
-            <p className="text-[11px] text-slate-400">
-              Distingue mayúsculas, minúsculas y símbolos.
-            </p>
-            {password !== password.trim() && (
-              <p className="text-[11px] text-amber-700 font-medium">
-                Aviso: la contraseña tiene espacios al inicio o al final.
-              </p>
-            )}
-          </div>
 
-          <button
-            type="submit"
-            disabled={isSubmitting || isLocked}
-            className="w-full py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold rounded-xl transition-colors flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
-          >
-            {isSubmitting ? (
-              <>
-                <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Verificando...</span>
-              </>
-            ) : (
-              <span>Iniciar sesión</span>
-            )}
-          </button>
-        </form>
+            <div className="space-y-1.5">
+              <label
+                htmlFor="login-password"
+                className="block text-xs font-medium text-neutral-700"
+              >
+                Contraseña
+              </label>
+              <div className="relative">
+                <input
+                  id="login-password"
+                  name="password"
+                  type={showPassword ? 'text' : 'password'}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  disabled={isSubmitting || isLocked}
+                  autoComplete="current-password"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  required
+                  className="w-full pl-3 pr-10 py-2 text-sm bg-white border border-neutral-300 rounded-md text-neutral-900 focus:outline-none focus:ring-2 focus:ring-[#0057D9]/25 focus:border-[#0057D9] disabled:bg-neutral-100 disabled:text-neutral-400"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  disabled={isSubmitting || isLocked}
+                  aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-neutral-400 hover:text-neutral-700 transition-colors cursor-pointer"
+                >
+                  {showPassword ? (
+                    <EyeOff className="w-4 h-4" />
+                  ) : (
+                    <Eye className="w-4 h-4" />
+                  )}
+                </button>
+              </div>
+              {password !== password.trim() && (
+                <p className="text-[11px] text-amber-700 font-medium">
+                  La contraseña contiene espacios al inicio o al final.
+                </p>
+              )}
+            </div>
 
-        <div className="pt-3 border-t border-slate-100 flex items-center justify-center">
-          <button
-            type="button"
-            onClick={() => setIsSupabaseModalOpen(true)}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-              supabaseConnected
-                ? 'text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100 border border-slate-200'
-            }`}
-          >
-            <Database className="w-3.5 h-3.5" />
-            <span>
-              {supabaseConnected
-                ? `Supabase conectado (${supabaseHost}) · Configurar`
-                : 'Conectar proyecto Supabase'}
-            </span>
-          </button>
+            <button
+              type="submit"
+              disabled={isSubmitting || isLocked}
+              className="w-full py-2.5 px-4 bg-[#111827] hover:bg-neutral-800 text-white text-sm font-medium rounded-md transition-colors flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+            >
+              {isSubmitting ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Verificando...</span>
+                </>
+              ) : (
+                <span>Ingresar</span>
+              )}
+            </button>
+          </form>
         </div>
       </div>
-
-      <SupabaseSetupModal
-        isOpen={isSupabaseModalOpen}
-        onClose={() => setIsSupabaseModalOpen(false)}
-        onConnectionChanged={() => {
-          setSupabaseConnected(hasSupabaseConnection());
-          setSupabaseHost(getSupabaseHostLabel());
-          setErrorMessage(null);
-        }}
-      />
     </div>
   );
 };
