@@ -515,8 +515,6 @@ function buildClientFallbackPayload(params: {
     { name: 'Fecha y hora', title: 'Fecha y hora:', value: params.fechaHora },
   ];
 
-  const isBosch = (params.empresa || '').toLowerCase().includes('bosch');
-  const isJuan = (params.empresa || '').toLowerCase().includes('juan');
   const isNotSent = Boolean(params.notSentReason);
 
   if (formatUsed === 'legacy') {
@@ -524,10 +522,6 @@ function buildClientFallbackPayload(params: {
       ? '4F46E5'
       : isNotSent
       ? 'E20015'
-      : isBosch
-      ? '2563EB'
-      : isJuan
-      ? 'D97706'
       : '10B981';
 
     return {
@@ -588,10 +582,6 @@ function buildClientFallbackPayload(params: {
                       ? 'Accent'
                       : isNotSent
                       ? 'Attention'
-                      : isBosch
-                      ? 'Accent'
-                      : isJuan
-                      ? 'Warning'
                       : 'Good',
                     wrap: true,
                   },

@@ -159,8 +159,6 @@ function buildWorkflowsPayload(input: {
 
   facts.push({ title: 'Fecha y hora:', value: input.fechaHora });
 
-  const isBosch = (input.empresa || '').toLowerCase().includes('bosch');
-  const isJuan = (input.empresa || '').toLowerCase().includes('juan');
   const isNotSent = Boolean(input.notSentReason);
   const titleText = input.isTest
     ? `Prueba de conexión${input.empresa ? ` — ${input.empresa}` : ''}`
@@ -178,10 +176,6 @@ function buildWorkflowsPayload(input: {
         ? 'Accent'
         : isNotSent
         ? 'Attention'
-        : isBosch
-        ? 'Accent'
-        : isJuan
-        ? 'Warning'
         : 'Good',
       wrap: true,
     },
@@ -261,17 +255,11 @@ function buildLegacyMessageCardPayload(input: {
 
   facts.push({ name: 'Fecha y hora', value: input.fechaHora });
 
-  const isBosch = (input.empresa || '').toLowerCase().includes('bosch');
-  const isJuan = (input.empresa || '').toLowerCase().includes('juan');
   const isNotSent = Boolean(input.notSentReason);
   const themeColor = input.isTest
     ? '4F46E5'
     : isNotSent
     ? 'E20015'
-    : isBosch
-    ? '2563EB'
-    : isJuan
-    ? 'D97706'
     : '10B981';
 
   return {
