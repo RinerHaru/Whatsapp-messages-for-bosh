@@ -485,6 +485,7 @@ function buildClientFallbackPayload(params: {
   fechaHora: string;
   empresa?: string;
   remito?: string;
+  notSentReason?: string;
   isTest?: boolean;
 }): { formatUsed: 'workflows' | 'legacy'; payload: Record<string, unknown> } {
   const detected = detectTeamsUrlType(params.webhookUrl);
@@ -505,15 +506,24 @@ function buildClientFallbackPayload(params: {
     ...(params.remito && params.remito !== params.factura
       ? [{ name: 'N° de Remito', title: 'N° de Remito:', value: params.remito }]
       : []),
+    ...(params.notSentReason
+      ? [
+          { name: 'Estado', title: 'Estado:', value: 'No enviado por WhatsApp' },
+          { name: 'Motivo', title: 'Motivo:', value: params.notSentReason },
+        ]
+      : []),
     { name: 'Fecha y hora', title: 'Fecha y hora:', value: params.fechaHora },
   ];
 
   const isBosch = (params.empresa || '').toLowerCase().includes('bosch');
   const isJuan = (params.empresa || '').toLowerCase().includes('juan');
+  const isNotSent = Boolean(params.notSentReason);
 
   if (formatUsed === 'legacy') {
     const themeColor = params.isTest
       ? '4F46E5'
+      : isNotSent
+      ? 'E20015'
       : isBosch
       ? '2563EB'
       : isJuan
@@ -528,11 +538,15 @@ function buildClientFallbackPayload(params: {
         themeColor,
         summary: params.isTest
           ? `Prueba de conexión${params.empresa ? ` - ${params.empresa}` : ''}`
+          : isNotSent
+          ? `WhatsApp no enviado${params.empresa ? ` (${params.empresa})` : ''}: ${params.cliente}`
           : `Aviso WhatsApp${params.empresa ? ` (${params.empresa})` : ''}: ${params.cliente}`,
         sections: [
           {
             activityTitle: params.isTest
               ? `Prueba de conexión${params.empresa ? ` — ${params.empresa}` : ''}`
+              : isNotSent
+              ? `WhatsApp no enviado${params.empresa ? ` — ${params.empresa}` : ''}`
               : `Aviso enviado por WhatsApp${params.empresa ? ` — ${params.empresa}` : ''}`,
             activitySubtitle: params.empresa ? `Canal ${params.empresa}` : 'Registro automático de envío',
             facts: facts.map(({ name, value }) => ({ name, value })),
@@ -565,10 +579,20 @@ function buildClientFallbackPayload(params: {
                     type: 'TextBlock',
                     text: params.isTest
                       ? `Prueba de conexión${params.empresa ? ` — ${params.empresa}` : ''}`
+                      : isNotSent
+                      ? `WhatsApp no enviado${params.empresa ? ` — ${params.empresa}` : ''}`
                       : `Aviso enviado por WhatsApp${params.empresa ? ` — ${params.empresa}` : ''}`,
                     weight: 'Bolder',
                     size: 'Medium',
-                    color: params.isTest ? 'Accent' : isBosch ? 'Accent' : isJuan ? 'Warning' : 'Good',
+                    color: params.isTest
+                      ? 'Accent'
+                      : isNotSent
+                      ? 'Attention'
+                      : isBosch
+                      ? 'Accent'
+                      : isJuan
+                      ? 'Warning'
+                      : 'Good',
                     wrap: true,
                   },
                   ...(params.empresa
@@ -608,6 +632,7 @@ export async function postToTeamsWebhook(params: {
   fechaHora: string;
   empresa?: string;
   remito?: string;
+  notSentReason?: string;
   isTest?: boolean;
 }): Promise<TeamsNotificationResponse> {
   if (hasSupabaseConnection()) {
@@ -760,7 +785,8 @@ export async function sendContactNotificationToTeams(
   contact: Contact,
   teamsConfig: TeamsWebhookConfig,
   sentDate: Date = new Date(),
-  fallbackEmpresa?: string
+  fallbackEmpresa?: string,
+  notSentReason?: string
 ): Promise<TeamsNotificationResponse> {
   const target = resolveTeamsTargetForContact(contact, teamsConfig, fallbackEmpresa);
 
@@ -789,6 +815,7 @@ export async function sendContactNotificationToTeams(
     fechaHora,
     empresa: target.empresa,
     remito,
+    notSentReason,
     isTest: false,
   });
 

@@ -3,8 +3,24 @@ import { Contact } from '../types';
 
 interface StatsCardsProps {
   contacts: Contact[];
-  currentFilter: 'all' | 'Pendiente' | 'Enviado' | 'invalid' | 'Juan Construye' | 'Bosch & Cia';
-  onFilterChange: (filter: 'all' | 'Pendiente' | 'Enviado' | 'invalid' | 'Juan Construye' | 'Bosch & Cia') => void;
+  currentFilter:
+    | 'all'
+    | 'Pendiente'
+    | 'Enviado'
+    | 'No enviado'
+    | 'invalid'
+    | 'Juan Construye'
+    | 'Bosch & Cia';
+  onFilterChange: (
+    filter:
+      | 'all'
+      | 'Pendiente'
+      | 'Enviado'
+      | 'No enviado'
+      | 'invalid'
+      | 'Juan Construye'
+      | 'Bosch & Cia'
+  ) => void;
 }
 
 export const StatsCards: React.FC<StatsCardsProps> = ({
@@ -15,6 +31,7 @@ export const StatsCards: React.FC<StatsCardsProps> = ({
   const total = contacts.length;
   const pendientes = contacts.filter((c) => c.estado === 'Pendiente').length;
   const enviados = contacts.filter((c) => c.estado === 'Enviado').length;
+  const noEnviados = contacts.filter((c) => c.estado === 'No enviado').length;
   const invalidos = contacts.filter((c) => !c.telefonoValido).length;
 
   const percentageSent = total > 0 ? Math.round((enviados / total) * 100) : 0;
@@ -70,26 +87,56 @@ export const StatsCards: React.FC<StatsCardsProps> = ({
         </div>
       </button>
 
-      <button
-        type="button"
-        onClick={() => onFilterChange('Enviado')}
-        className={`relative text-left px-5 py-4 transition-colors cursor-pointer ${
-          currentFilter === 'Enviado' ? 'bg-emerald-50/40' : 'hover:bg-neutral-50/60'
+      <div
+        className={`relative text-left px-5 py-4 transition-colors ${
+          currentFilter === 'Enviado'
+            ? 'bg-emerald-50/40'
+            : currentFilter === 'No enviado'
+            ? 'bg-rose-50/40'
+            : 'hover:bg-neutral-50/60'
         }`}
       >
         {currentFilter === 'Enviado' && (
           <span className="absolute inset-x-0 top-0 h-0.5 bg-emerald-600" aria-hidden="true" />
         )}
-        <div className="text-xs font-medium text-neutral-500">Notificados</div>
-        <div className="mt-1.5 flex items-baseline gap-2">
+        {currentFilter === 'No enviado' && (
+          <span className="absolute inset-x-0 top-0 h-0.5 bg-[#E20015]" aria-hidden="true" />
+        )}
+        <div className="flex items-center justify-between gap-2 text-xs font-medium text-neutral-500">
+          <button
+            type="button"
+            onClick={() => onFilterChange('Enviado')}
+            className="hover:text-neutral-900 transition-colors cursor-pointer"
+          >
+            Notificados
+          </button>
+          {noEnviados > 0 && (
+            <button
+              type="button"
+              onClick={() => onFilterChange('No enviado')}
+              className={`font-mono tabular-nums text-[11px] transition-colors cursor-pointer ${
+                currentFilter === 'No enviado'
+                  ? 'text-[#E20015] font-semibold'
+                  : 'text-neutral-500 hover:text-[#E20015]'
+              }`}
+            >
+              {noEnviados} no env.
+            </button>
+          )}
+        </div>
+        <button
+          type="button"
+          onClick={() => onFilterChange('Enviado')}
+          className="mt-1.5 w-full text-left flex items-baseline gap-2 cursor-pointer"
+        >
           <span className="text-2xl font-semibold tracking-tight text-neutral-900 font-mono tabular-nums">
             {enviados}
           </span>
           <span className="text-xs font-mono tabular-nums text-emerald-700 font-medium">
             {percentageSent}%
           </span>
-        </div>
-      </button>
+        </button>
+      </div>
 
       <button
         type="button"

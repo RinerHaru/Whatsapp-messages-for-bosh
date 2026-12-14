@@ -1,4 +1,4 @@
-export type ContactStatus = 'Pendiente' | 'Mensaje Generado' | 'Enviado';
+export type ContactStatus = 'Pendiente' | 'Mensaje Generado' | 'Enviado' | 'No enviado';
 export type EmpresaTipo = 'Juan Construye' | 'Bosch & Cia';
 
 export interface Contact {
@@ -13,6 +13,8 @@ export interface Contact {
   empresaPrefix?: string;
   estado: ContactStatus;
   enviadoAt?: string;
+  motivoNoEnvio?: string;
+  noEnviadoAt?: string;
   paisDetectado?: { name: string; flag: string; dialCode: string };
   datosExtra?: Record<string, string>;
   origenArchivo?: string;
@@ -32,12 +34,34 @@ export interface ColumnMapping {
   pedidoCol: string;
 }
 
+export type DashboardDatasetKey = 'status' | 'reasons' | 'company' | 'timeline' | 'teams';
+export type DashboardChartType = 'bar' | 'horizontalBar' | 'donut' | 'area';
+export type DashboardCompanyScope = 'all' | 'Juan Construye' | 'Bosch & Cia';
+export type DashboardMetricId =
+  | 'total'
+  | 'sent'
+  | 'notSent'
+  | 'pending'
+  | 'invalid'
+  | 'successRate'
+  | 'topReason'
+  | 'teamsSent';
+
+export interface DashboardPreferences {
+  selectedDataset: DashboardDatasetKey;
+  chartType: DashboardChartType;
+  companyScope: DashboardCompanyScope;
+  visibleMetrics: DashboardMetricId[];
+}
+
 export interface TemplateConfig {
   template: string;
   defaultCountryCode: string; // e.g. '54', '52', '34', '57', etc.
   horario: string;
   tienda: string;
   empresa?: string;
+  nonDeliveryReasons?: string[];
+  dashboardPrefs?: DashboardPreferences;
 }
 
 export interface CountryCodeOption {

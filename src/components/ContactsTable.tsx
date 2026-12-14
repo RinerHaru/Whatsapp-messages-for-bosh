@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Search,
   Check,
@@ -8,6 +8,10 @@ import {
   AlertCircle,
   Loader2,
   Copy,
+  ChevronDown,
+  ChevronLeft,
+  Ban,
+  Plus,
 } from 'lucide-react';
 import { Contact, TemplateConfig, TeamsWebhookConfig, TeamsDispatchInfo } from '../types';
 import { formatMessage } from '../utils/messageFormatter';
@@ -19,6 +23,7 @@ export type ContactTableFilter =
   | 'all'
   | 'Pendiente'
   | 'Enviado'
+  | 'No enviado'
   | 'invalid'
   | 'Juan Construye'
   | 'Bosch & Cia';
@@ -41,7 +46,21 @@ interface ContactsTableProps {
   onUpdatePhone?: (contactId: string, newPhone: string) => void;
   teamsConfig?: TeamsWebhookConfig;
   teamsStatuses?: Record<string, TeamsDispatchInfo>;
-  onNotifyTeams?: (contact: Contact) => void;
+  onNotifyTeams?: (contact: Contact, notSentReasonOverride?: string) => void;
+  nonDeliveryReasons?: string[];
+  onAddNonDeliveryReason?: (reason: string) => void;
+  onRemoveNonDeliveryReason?: (reason: string) => void;
+  onMarkNotSent?: (contact: Contact, reason: string) => void;
+}
+
+interface RowMenuState {
+  contactId: string;
+  mode: 'actions' | 'reasons';
+  top: number;
+  right: number;
+  openUpward: boolean;
+  isMobile: boolean;
+  openViewportWidth: number;
 }
 
 export const ContactsTable: React.FC<ContactsTableProps> = ({
@@ -63,6 +82,10 @@ export const ContactsTable: React.FC<ContactsTableProps> = ({
   teamsConfig,
   teamsStatuses,
   onNotifyTeams,
+  nonDeliveryReasons = [],
+  onAddNonDeliveryReason,
+  onRemoveNonDeliveryReason,
+  onMarkNotSent,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [internalFilter, setInternalFilter] = useState<ContactTableFilter>('all');
@@ -75,6 +98,101 @@ export const ContactsTable: React.FC<ContactsTableProps> = ({
 
   const [editingPhoneId, setEditingPhoneId] = useState<string | null>(null);
   const [editingPhoneValue, setEditingPhoneValue] = useState<string>('');
+
+  const [rowMenu, setRowMenu] = useState<RowMenuState | null>(null);
+  const [newReasonInput, setNewReasonInput] = useState('');
+  const menuPopoverRef = useRef<HTMLDivElement | null>(null);
+  const activeTriggerRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    if (!rowMenu) return;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setRowMenu(null);
+        setNewReasonInput('');
+      }
+    };
+
+    document.addEventListener('keydown', handleKeyDown);
+
+    // En móvil se usa hoja inferior con backdrop propio; no cerrar por resize del teclado virtual
+    if (rowMenu.isMobile) {
+      return () => {
+        document.removeEventListener('keydown', handleKeyDown);
+      };
+    }
+
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (
+        menuPopoverRef.current?.contains(target) ||
+        activeTriggerRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setRowMenu(null);
+      setNewReasonInput('');
+    };
+
+    const handleResize = () => {
+      // Ignorar cambios únicamente de altura (teclado virtual o barras del navegador)
+      if (Math.abs(window.innerWidth - rowMenu.openViewportWidth) > 20) {
+        setRowMenu(null);
+        setNewReasonInput('');
+      }
+    };
+
+    document.addEventListener('pointerdown', handlePointerDown);
+    window.addEventListener('resize', handleResize);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('resize', handleResize);
+    };
+  }, [rowMenu]);
+
+  const openOrToggleRowMenu = (
+    contactId: string,
+    buttonEl: HTMLButtonElement
+  ) => {
+    if (rowMenu?.contactId === contactId) {
+      setRowMenu(null);
+      setNewReasonInput('');
+      activeTriggerRef.current = null;
+      return;
+    }
+
+    const rect = buttonEl.getBoundingClientRect();
+    const isMobile = window.innerWidth < 768;
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const openUpward = spaceBelow < 260 && rect.top > 240;
+    const right = Math.max(12, window.innerWidth - rect.right);
+    const top = openUpward
+      ? Math.max(12, rect.top - 6)
+      : Math.min(window.innerHeight - 16, rect.bottom + 6);
+
+    activeTriggerRef.current = buttonEl;
+    setNewReasonInput('');
+    setRowMenu({
+      contactId,
+      mode: 'actions',
+      top,
+      right,
+      openUpward,
+      isMobile,
+      openViewportWidth: window.innerWidth,
+    });
+  };
+
+  const handleAddReasonSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newReasonInput.trim();
+    if (!trimmed || !onAddNonDeliveryReason) return;
+    onAddNonDeliveryReason(trimmed);
+    setNewReasonInput('');
+  };
 
   const startEditingPhone = (contact: Contact, e?: React.MouseEvent) => {
     e?.stopPropagation();
@@ -126,7 +244,12 @@ export const ContactsTable: React.FC<ContactsTableProps> = ({
     onUpdateStatus(contact.id, 'Enviado');
 
     if (onNotifyTeams && teamsConfig?.enabled && hasAnyTeamsWebhookConfigured(teamsConfig)) {
-      onNotifyTeams(contact);
+      onNotifyTeams({
+        ...contact,
+        estado: 'Enviado',
+        motivoNoEnvio: undefined,
+        noEnviadoAt: undefined,
+      });
     }
   };
 
@@ -214,6 +337,11 @@ export const ContactsTable: React.FC<ContactsTableProps> = ({
       key: 'Enviado',
       label: 'Enviados',
       count: contacts.filter((c) => c.estado === 'Enviado').length,
+    },
+    {
+      key: 'No enviado',
+      label: 'No enviados',
+      count: contacts.filter((c) => c.estado === 'No enviado').length,
     },
     {
       key: 'invalid',
@@ -442,9 +570,17 @@ export const ContactsTable: React.FC<ContactsTableProps> = ({
                       <div className="font-medium text-neutral-900">
                         {contact.nombre || 'Sin nombre'}
                       </div>
-                      {(contact.enviadoAt || (teamsInfo && teamsInfo.status !== 'idle')) && (
-                        <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-neutral-500 font-mono tabular-nums">
+                      {(contact.enviadoAt ||
+                        contact.estado === 'No enviado' ||
+                        (teamsInfo && teamsInfo.status !== 'idle')) && (
+                        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-neutral-500 font-mono tabular-nums">
                           {contact.enviadoAt && <span>{contact.enviadoAt}</span>}
+                          {contact.estado === 'No enviado' && contact.motivoNoEnvio && (
+                            <span className="font-sans text-[#E20015]">
+                              No enviado · {contact.motivoNoEnvio}
+                              {contact.noEnviadoAt ? ` · ${contact.noEnviadoAt}` : ''}
+                            </span>
+                          )}
                           {teamsInfo?.status === 'sending' && (
                             <span className="inline-flex items-center gap-1 text-neutral-600 font-sans">
                               <Loader2 className="w-2.5 h-2.5 animate-spin" />
@@ -601,17 +737,25 @@ export const ContactsTable: React.FC<ContactsTableProps> = ({
                         onClick={() =>
                           onUpdateStatus(
                             contact.id,
-                            contact.estado === 'Enviado' ? 'Pendiente' : 'Enviado'
+                            contact.estado === 'Enviado' || contact.estado === 'No enviado'
+                              ? 'Pendiente'
+                              : 'Enviado'
                           )
                         }
                         className={`text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
                           contact.estado === 'Enviado'
                             ? 'text-emerald-700 hover:text-emerald-900'
+                            : contact.estado === 'No enviado'
+                            ? 'text-[#E20015] hover:text-rose-800'
                             : 'text-amber-700 hover:text-amber-900'
                         }`}
                         title="Cambiar estado"
                       >
-                        {contact.estado === 'Enviado' ? 'Enviado' : 'Pendiente'}
+                        {contact.estado === 'Enviado'
+                          ? 'Enviado'
+                          : contact.estado === 'No enviado'
+                          ? 'No enviado'
+                          : 'Pendiente'}
                       </button>
                     </td>
 
@@ -621,6 +765,12 @@ export const ContactsTable: React.FC<ContactsTableProps> = ({
                         className="flex items-center justify-end gap-1.5"
                         onClick={(e) => e.stopPropagation()}
                       >
+                        {copiedId === contact.id && (
+                          <span className="text-[11px] font-medium text-emerald-700 mr-1 whitespace-nowrap">
+                            Copiado
+                          </span>
+                        )}
+
                         {contact.telefonoValido ? (
                           <button
                             onClick={() => handleSendWhatsApp(contact)}
@@ -637,32 +787,25 @@ export const ContactsTable: React.FC<ContactsTableProps> = ({
                           <button
                             type="button"
                             onClick={(e) => startEditingPhone(contact, e)}
-                            className="text-xs font-medium text-[#E20015] hover:underline cursor-pointer"
+                            className="px-2.5 py-1.5 text-xs font-medium text-[#E20015] hover:underline cursor-pointer whitespace-nowrap"
                           >
                             Corregir
                           </button>
                         )}
 
                         <button
-                          onClick={() => handleCopyMessage(contact)}
                           type="button"
-                          className="p-1.5 text-neutral-400 hover:text-neutral-800 rounded transition-colors cursor-pointer"
-                          title="Copiar mensaje"
+                          aria-haspopup="menu"
+                          aria-expanded={rowMenu?.contactId === contact.id}
+                          onClick={(e) => openOrToggleRowMenu(contact.id, e.currentTarget)}
+                          className={`p-1.5 rounded-md border transition-colors cursor-pointer ${
+                            rowMenu?.contactId === contact.id
+                              ? 'border-neutral-400 bg-neutral-100 text-neutral-900'
+                              : 'border-neutral-300 bg-white hover:bg-neutral-50 text-neutral-600 hover:text-neutral-900'
+                          }`}
+                          title="Más opciones"
                         >
-                          {copiedId === contact.id ? (
-                            <Check className="w-3.5 h-3.5 text-emerald-600" />
-                          ) : (
-                            <Copy className="w-3.5 h-3.5" />
-                          )}
-                        </button>
-
-                        <button
-                          onClick={() => onDeleteContact(contact.id)}
-                          type="button"
-                          className="p-1.5 text-neutral-400 hover:text-[#E20015] rounded transition-colors cursor-pointer"
-                          title="Eliminar"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          <ChevronDown className="w-3.5 h-3.5" />
                         </button>
                       </div>
                     </td>
@@ -673,6 +816,244 @@ export const ContactsTable: React.FC<ContactsTableProps> = ({
           </tbody>
         </table>
       </div>
+
+      {/* Menú desplegable y panel de motivos: hoja inferior en móvil, popover anclado en escritorio */}
+      {rowMenu &&
+        (() => {
+          const activeContact = contacts.find((c) => c.id === rowMenu.contactId);
+          if (!activeContact) return null;
+
+          const menuInner =
+            rowMenu.mode === 'actions' ? (
+              <div role="menu" aria-label="Opciones del contacto" className="py-1">
+                {rowMenu.isMobile && (
+                  <div className="px-4 py-2.5 border-b border-neutral-100 flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-neutral-900 truncate">
+                      {activeContact.nombre || 'Opciones de contacto'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRowMenu(null);
+                        setNewReasonInput('');
+                      }}
+                      className="p-1.5 text-neutral-400 hover:text-neutral-700 cursor-pointer"
+                      aria-label="Cerrar"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setRowMenu((prev) =>
+                      prev ? { ...prev, mode: 'reasons' } : null
+                    );
+                  }}
+                  className={`w-full text-left flex items-center gap-2.5 text-neutral-800 hover:bg-neutral-50 active:bg-neutral-100 transition-colors cursor-pointer touch-manipulation ${
+                    rowMenu.isMobile ? 'px-4 py-3.5 text-sm' : 'px-3 py-2 text-xs'
+                  }`}
+                >
+                  <Ban className="w-4 h-4 text-[#E20015] shrink-0" />
+                  <span className="truncate font-medium">No se pudo enviar</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleCopyMessage(activeContact);
+                    setRowMenu(null);
+                  }}
+                  className={`w-full text-left flex items-center gap-2.5 text-neutral-700 hover:bg-neutral-50 active:bg-neutral-100 transition-colors cursor-pointer touch-manipulation ${
+                    rowMenu.isMobile ? 'px-4 py-3.5 text-sm' : 'px-3 py-2 text-xs'
+                  }`}
+                >
+                  <Copy className="w-4 h-4 text-neutral-500 shrink-0" />
+                  <span className="truncate">Copiar mensaje</span>
+                </button>
+
+                <div className="my-1 border-t border-neutral-100" />
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setRowMenu(null);
+                    onDeleteContact(activeContact.id);
+                  }}
+                  className={`w-full text-left flex items-center gap-2.5 text-[#E20015] hover:bg-rose-50/70 active:bg-rose-50 transition-colors cursor-pointer touch-manipulation ${
+                    rowMenu.isMobile ? 'px-4 py-3.5 text-sm' : 'px-3 py-2 text-xs'
+                  }`}
+                >
+                  <Trash2 className="w-4 h-4 shrink-0" />
+                  <span className="truncate">Eliminar</span>
+                </button>
+              </div>
+            ) : (
+              <div className="divide-y divide-neutral-200">
+                <div
+                  className={`flex items-center justify-between gap-2 ${
+                    rowMenu.isMobile ? 'px-4 py-3' : 'px-3 py-2'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setRowMenu((prev) =>
+                        prev ? { ...prev, mode: 'actions' } : null
+                      );
+                    }}
+                    className="inline-flex items-center gap-1 text-neutral-500 hover:text-neutral-900 font-medium cursor-pointer touch-manipulation"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                    <span>Motivo de no envío</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRowMenu(null);
+                      setNewReasonInput('');
+                    }}
+                    className="p-1 text-neutral-400 hover:text-neutral-700 cursor-pointer touch-manipulation"
+                    aria-label="Cerrar"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div
+                  className={`${
+                    rowMenu.isMobile ? 'max-h-[42vh]' : 'max-h-44'
+                  } overflow-y-auto divide-y divide-neutral-100`}
+                >
+                  {nonDeliveryReasons.length === 0 ? (
+                    <div className="px-4 py-5 text-center text-xs text-neutral-400">
+                      Sin motivos guardados. Añade uno abajo para avisar a Teams.
+                    </div>
+                  ) : (
+                    nonDeliveryReasons.map((reason) => (
+                      <div
+                        key={reason}
+                        className="group flex items-center justify-between gap-1 hover:bg-neutral-50 active:bg-neutral-100 transition-colors"
+                      >
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (onMarkNotSent) {
+                              onMarkNotSent(activeContact, reason);
+                            }
+                            setRowMenu(null);
+                            setNewReasonInput('');
+                          }}
+                          className={`flex-1 text-left text-neutral-800 hover:text-neutral-950 truncate cursor-pointer touch-manipulation ${
+                            rowMenu.isMobile ? 'px-4 py-3.5 text-sm' : 'px-3 py-2 text-xs'
+                          }`}
+                          title={reason}
+                        >
+                          {reason}
+                        </button>
+                        {onRemoveNonDeliveryReason && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onRemoveNonDeliveryReason(reason);
+                            }}
+                            className={`text-neutral-300 hover:text-[#E20015] transition-colors cursor-pointer touch-manipulation ${
+                              rowMenu.isMobile ? 'p-3 mr-1' : 'p-1.5 mr-1'
+                            }`}
+                            title="Quitar motivo guardado"
+                          >
+                            <Trash2 className={rowMenu.isMobile ? 'w-4 h-4' : 'w-3 h-3'} />
+                          </button>
+                        )}
+                      </div>
+                    ))
+                  )}
+                </div>
+
+                <form
+                  onSubmit={handleAddReasonSubmit}
+                  className={`flex items-center gap-2 bg-neutral-50/70 ${
+                    rowMenu.isMobile ? 'p-3' : 'p-2 rounded-b-md'
+                  }`}
+                >
+                  <input
+                    type="text"
+                    value={newReasonInput}
+                    onChange={(e) => setNewReasonInput(e.target.value)}
+                    placeholder="Nuevo motivo..."
+                    autoFocus={!rowMenu.isMobile && nonDeliveryReasons.length === 0}
+                    maxLength={120}
+                    className={`flex-1 min-w-0 bg-white border border-neutral-300 rounded focus:outline-none focus:ring-2 focus:ring-[#0057D9]/25 focus:border-[#0057D9] ${
+                      rowMenu.isMobile ? 'text-sm px-3 py-2.5' : 'text-xs px-2.5 py-1.5'
+                    }`}
+                  />
+                  <button
+                    type="submit"
+                    disabled={!newReasonInput.trim()}
+                    className={`inline-flex items-center gap-1 bg-[#111827] hover:bg-neutral-800 disabled:bg-neutral-300 text-white rounded font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed touch-manipulation ${
+                      rowMenu.isMobile ? 'px-3.5 py-2.5 text-sm' : 'px-2.5 py-1.5 text-xs'
+                    }`}
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Añadir</span>
+                  </button>
+                </form>
+              </div>
+            );
+
+          if (rowMenu.isMobile) {
+            return (
+              <div className="md:hidden">
+                <div
+                  className="fixed inset-0 z-40 bg-neutral-900/35"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setRowMenu(null);
+                    setNewReasonInput('');
+                  }}
+                />
+                <div
+                  ref={menuPopoverRef}
+                  onClick={(e) => e.stopPropagation()}
+                  className="fixed inset-x-0 bottom-0 z-50 bg-white border-t border-neutral-200 rounded-t-xl shadow-2xl pb-[env(safe-area-inset-bottom)] text-neutral-800"
+                >
+                  <div className="flex justify-center pt-2 pb-1">
+                    <span className="w-9 h-1 rounded-full bg-neutral-200" aria-hidden="true" />
+                  </div>
+                  {menuInner}
+                </div>
+              </div>
+            );
+          }
+
+          return (
+            <div
+              ref={menuPopoverRef}
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                top: rowMenu.top,
+                right: rowMenu.right,
+                transform: rowMenu.openUpward ? 'translateY(-100%)' : undefined,
+              }}
+              className={`fixed z-50 bg-white border border-neutral-200 rounded-md shadow-lg text-xs text-neutral-800 ${
+                rowMenu.mode === 'actions' ? 'w-48' : 'w-72'
+              }`}
+            >
+              {menuInner}
+            </div>
+          );
+        })()}
 
       <AddContactModal
         isOpen={isAddModalOpen}

@@ -410,6 +410,7 @@ async function startServer() {
           fechaHora,
           empresa,
           remito,
+          notSentReason,
           isTest,
         } = req.body || {};
 
@@ -429,6 +430,7 @@ async function startServer() {
           fechaHora: typeof fechaHora === 'string' ? fechaHora : '',
           empresa: typeof empresa === 'string' ? empresa : undefined,
           remito: typeof remito === 'string' ? remito : undefined,
+          notSentReason: typeof notSentReason === 'string' ? notSentReason : undefined,
           isTest: Boolean(isTest),
         });
 

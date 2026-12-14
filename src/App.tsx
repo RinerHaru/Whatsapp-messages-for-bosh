@@ -11,12 +11,17 @@ import { LoginScreen } from './components/LoginScreen';
 import { SupabaseSetupModal } from './components/SupabaseSetupModal';
 import { UsersManagementModal } from './components/UsersManagementModal';
 import {
+  DEFAULT_DASHBOARD_PREFS,
+  InteractiveDashboard,
+} from './components/InteractiveDashboard';
+import {
   Contact,
   ColumnMapping,
   TemplateConfig,
   ImportStats,
   TeamsWebhookConfig,
   TeamsDispatchInfo,
+  DashboardPreferences,
 } from './types';
 import { getSampleContacts, SAMPLE_CSV_CONTENT } from './data/sampleContacts';
 import { DEFAULT_TEMPLATE } from './utils/messageFormatter';
@@ -55,6 +60,8 @@ const DEFAULT_TEMPLATE_CONFIG: TemplateConfig = {
   empresa: 'Juan Construye',
   horario: 'Lunes a Viernes de 09:00 a 19:00 hs',
   tienda: 'Local Central (Av. Corrientes 1234)',
+  nonDeliveryReasons: [],
+  dashboardPrefs: DEFAULT_DASHBOARD_PREFS,
 };
 
 export default function App() {
@@ -96,23 +103,19 @@ export default function App() {
 
   const [rawCsvText, setRawCsvText] = useState<string>('');
 
-  const [templateConfig, setTemplateConfig] = useState<TemplateConfig>({
-    template: DEFAULT_TEMPLATE,
-    defaultCountryCode: 'auto',
-    empresa: 'Juan Construye',
-    horario: 'Lunes a Viernes de 09:00 a 19:00 hs',
-    tienda: 'Local Central (Av. Corrientes 1234)',
-  });
+  const [templateConfig, setTemplateConfig] = useState<TemplateConfig>(DEFAULT_TEMPLATE_CONFIG);
 
   const [currentFilter, setCurrentFilter] = useState<
-    'all' | 'Pendiente' | 'Enviado' | 'invalid' | 'Juan Construye' | 'Bosch & Cia'
+    'all' | 'Pendiente' | 'Enviado' | 'No enviado' | 'invalid' | 'Juan Construye' | 'Bosch & Cia'
   >('all');
   const [selectedContactId, setSelectedContactId] = useState<string | undefined>(undefined);
   const [openSection, setOpenSection] = useState<{
+    dashboard: boolean;
     importer: boolean;
     template: boolean;
     teams: boolean;
   }>({
+    dashboard: false,
     importer: false,
     template: false,
     teams: false,
@@ -248,9 +251,28 @@ export default function App() {
           ...DEFAULT_MAPPING,
           ...(workspace.columnMapping || {}),
         };
+        const rawReasons = Array.isArray(workspace.templateConfig?.nonDeliveryReasons)
+          ? workspace.templateConfig.nonDeliveryReasons
+              .filter((r): r is string => typeof r === 'string' && r.trim().length > 0)
+              .map((r) => r.trim())
+          : [];
+        const rawDashboardPrefs = workspace.templateConfig?.dashboardPrefs;
+        const loadedDashboardPrefs: DashboardPreferences = {
+          ...DEFAULT_DASHBOARD_PREFS,
+          ...(rawDashboardPrefs && typeof rawDashboardPrefs === 'object'
+            ? rawDashboardPrefs
+            : {}),
+          visibleMetrics:
+            Array.isArray(rawDashboardPrefs?.visibleMetrics) &&
+            rawDashboardPrefs.visibleMetrics.length > 0
+              ? rawDashboardPrefs.visibleMetrics
+              : DEFAULT_DASHBOARD_PREFS.visibleMetrics,
+        };
         const loadedTemplate: TemplateConfig = {
           ...DEFAULT_TEMPLATE_CONFIG,
           ...(workspace.templateConfig || {}),
+          nonDeliveryReasons: Array.from(new Set(rawReasons)),
+          dashboardPrefs: loadedDashboardPrefs,
         };
 
         setContacts(loadedContacts);
@@ -413,8 +435,26 @@ export default function App() {
     }
   };
 
-  const handleNotifyTeams = async (contact: Contact) => {
-    if (!teamsConfig.enabled || !hasAnyTeamsWebhookConfigured(teamsConfig)) {
+  const handleNotifyTeams = async (contact: Contact, notSentReasonOverride?: string) => {
+    const effectiveReason =
+      notSentReasonOverride ??
+      (contact.estado === 'No enviado' ? contact.motivoNoEnvio : undefined);
+    const isExplicitNotSent = Boolean(effectiveReason);
+
+    if (!hasAnyTeamsWebhookConfigured(teamsConfig)) {
+      if (isExplicitNotSent) {
+        setTeamsStatuses((prev) => ({
+          ...prev,
+          [contact.id]: {
+            status: 'error',
+            error: 'Configura un webhook de Teams para enviar el aviso de no envío.',
+          },
+        }));
+      }
+      return;
+    }
+
+    if (!isExplicitNotSent && !teamsConfig.enabled) {
       return;
     }
 
@@ -428,7 +468,8 @@ export default function App() {
       contact,
       teamsConfig,
       now,
-      templateConfig.empresa
+      templateConfig.empresa,
+      effectiveReason
     );
 
     if (result.success) {
@@ -609,11 +650,60 @@ export default function App() {
               newStatus === 'Enviado'
                 ? `Enviado ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
                 : undefined,
+            motivoNoEnvio: undefined,
+            noEnviadoAt: undefined,
           };
         }
         return c;
       })
     );
+  };
+
+  // Marcar contacto como no enviado por un motivo y notificar a Teams
+  const handleMarkNotSent = (contact: Contact, reason: string) => {
+    const cleanReason = reason.trim();
+    if (!cleanReason) return;
+
+    const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const updatedContact: Contact = {
+      ...contact,
+      estado: 'No enviado',
+      motivoNoEnvio: cleanReason,
+      noEnviadoAt: timeStr,
+      enviadoAt: undefined,
+    };
+
+    setContacts((prev) =>
+      prev.map((c) => (c.id === contact.id ? updatedContact : c))
+    );
+
+    void handleNotifyTeams(updatedContact, cleanReason);
+  };
+
+  const handleAddNonDeliveryReason = (reason: string) => {
+    const cleanReason = reason.trim();
+    if (!cleanReason) return;
+
+    setTemplateConfig((prev) => {
+      const existing = prev.nonDeliveryReasons || [];
+      const alreadyExists = existing.some(
+        (r) => r.trim().toLowerCase() === cleanReason.toLowerCase()
+      );
+      if (alreadyExists) return prev;
+      return {
+        ...prev,
+        nonDeliveryReasons: [...existing, cleanReason],
+      };
+    });
+  };
+
+  const handleRemoveNonDeliveryReason = (reasonToRemove: string) => {
+    setTemplateConfig((prev) => ({
+      ...prev,
+      nonDeliveryReasons: (prev.nonDeliveryReasons || []).filter(
+        (r) => r !== reasonToRemove
+      ),
+    }));
   };
 
   // Eliminar contacto
@@ -638,6 +728,8 @@ export default function App() {
             ...c,
             estado: newStatus,
             enviadoAt: newStatus === 'Enviado' ? (c.enviadoAt || nowStr) : undefined,
+            motivoNoEnvio: undefined,
+            noEnviadoAt: undefined,
           };
         }
         return c;
@@ -870,6 +962,25 @@ export default function App() {
           onFilterChange={setCurrentFilter}
         />
 
+        {/* Dashboard analítico interactivo plegable */}
+        <InteractiveDashboard
+          id="dashboard"
+          isExpanded={openSection.dashboard}
+          onToggleExpand={() =>
+            setOpenSection((prev) => ({ ...prev, dashboard: !prev.dashboard }))
+          }
+          contacts={contacts}
+          teamsStatuses={teamsStatuses}
+          prefs={templateConfig.dashboardPrefs || DEFAULT_DASHBOARD_PREFS}
+          onChangePrefs={(nextPrefs) =>
+            setTemplateConfig((prev) => ({
+              ...prev,
+              dashboardPrefs: nextPrefs,
+            }))
+          }
+          onFilterTable={setCurrentFilter}
+        />
+
         {/* Herramientas operativas plegables */}
         <div className="space-y-3">
           <DataImporter
@@ -938,6 +1049,10 @@ export default function App() {
           teamsConfig={teamsConfig}
           teamsStatuses={teamsStatuses}
           onNotifyTeams={handleNotifyTeams}
+          nonDeliveryReasons={templateConfig.nonDeliveryReasons || []}
+          onAddNonDeliveryReason={handleAddNonDeliveryReason}
+          onRemoveNonDeliveryReason={handleRemoveNonDeliveryReason}
+          onMarkNotSent={handleMarkNotSent}
         />
       </main>
 

@@ -377,6 +377,7 @@ function buildWorkflowsPayload(input: {
   fechaHora: string;
   empresa?: string;
   remito?: string;
+  notSentReason?: string;
   isTest: boolean;
 }) {
   const facts: Array<{ title: string; value: string }> = [];
@@ -389,12 +390,19 @@ function buildWorkflowsPayload(input: {
   if (input.remito && input.remito !== input.factura) {
     facts.push({ title: 'N° de Remito:', value: input.remito });
   }
+  if (input.notSentReason) {
+    facts.push({ title: 'Estado:', value: 'No enviado por WhatsApp' });
+    facts.push({ title: 'Motivo:', value: input.notSentReason });
+  }
   facts.push({ title: 'Fecha y hora:', value: input.fechaHora });
 
   const isBosch = (input.empresa || '').toLowerCase().includes('bosch');
   const isJuan = (input.empresa || '').toLowerCase().includes('juan');
+  const isNotSent = Boolean(input.notSentReason);
   const titleText = input.isTest
     ? `Prueba de conexión${input.empresa ? ` — ${input.empresa}` : ''}`
+    : isNotSent
+    ? `WhatsApp no enviado${input.empresa ? ` — ${input.empresa}` : ''}`
     : `Aviso enviado por WhatsApp${input.empresa ? ` — ${input.empresa}` : ''}`;
 
   const headerItems: Array<Record<string, unknown>> = [
@@ -403,7 +411,15 @@ function buildWorkflowsPayload(input: {
       text: titleText,
       weight: 'Bolder',
       size: 'Medium',
-      color: input.isTest ? 'Accent' : isBosch ? 'Accent' : isJuan ? 'Warning' : 'Good',
+      color: input.isTest
+        ? 'Accent'
+        : isNotSent
+        ? 'Attention'
+        : isBosch
+        ? 'Accent'
+        : isJuan
+        ? 'Warning'
+        : 'Good',
       wrap: true,
     },
   ];
@@ -446,6 +462,7 @@ function buildLegacyMessageCardPayload(input: {
   fechaHora: string;
   empresa?: string;
   remito?: string;
+  notSentReason?: string;
   isTest: boolean;
 }) {
   const facts: Array<{ name: string; value: string }> = [];
@@ -458,11 +475,24 @@ function buildLegacyMessageCardPayload(input: {
   if (input.remito && input.remito !== input.factura) {
     facts.push({ name: 'N° de Remito', value: input.remito });
   }
+  if (input.notSentReason) {
+    facts.push({ name: 'Estado', value: 'No enviado por WhatsApp' });
+    facts.push({ name: 'Motivo', value: input.notSentReason });
+  }
   facts.push({ name: 'Fecha y hora', value: input.fechaHora });
 
   const isBosch = (input.empresa || '').toLowerCase().includes('bosch');
   const isJuan = (input.empresa || '').toLowerCase().includes('juan');
-  const themeColor = input.isTest ? '4F46E5' : isBosch ? '2563EB' : isJuan ? 'D97706' : '10B981';
+  const isNotSent = Boolean(input.notSentReason);
+  const themeColor = input.isTest
+    ? '4F46E5'
+    : isNotSent
+    ? 'E20015'
+    : isBosch
+    ? '2563EB'
+    : isJuan
+    ? 'D97706'
+    : '10B981';
   const suffix = input.empresa ? ` — ${input.empresa}` : '';
 
   return {
@@ -471,10 +501,16 @@ function buildLegacyMessageCardPayload(input: {
     themeColor,
     summary: input.isTest
       ? `Prueba de conexión${input.empresa ? ` - ${input.empresa}` : ''}`
+      : isNotSent
+      ? `WhatsApp no enviado${input.empresa ? ` (${input.empresa})` : ''}: ${input.cliente}`
       : `Aviso WhatsApp${input.empresa ? ` (${input.empresa})` : ''}: ${input.cliente}`,
     sections: [
       {
-        activityTitle: input.isTest ? `Prueba de conexión${suffix}` : `Aviso enviado por WhatsApp${suffix}`,
+        activityTitle: input.isTest
+          ? `Prueba de conexión${suffix}`
+          : isNotSent
+          ? `WhatsApp no enviado${suffix}`
+          : `Aviso enviado por WhatsApp${suffix}`,
         activitySubtitle: input.empresa ? `Canal ${input.empresa}` : 'Registro automático de envío',
         facts,
         markdown: true,
@@ -527,6 +563,10 @@ Deno.serve(async (req) => {
       fechaHora: sanitizeField(body.fechaHora, new Date().toLocaleString('es-UY')),
       empresa: typeof body.empresa === 'string' ? sanitizeField(body.empresa, '') : undefined,
       remito: typeof body.remito === 'string' ? sanitizeField(body.remito, '') : undefined,
+      notSentReason:
+        typeof body.notSentReason === 'string'
+          ? sanitizeField(body.notSentReason, '', 240)
+          : undefined,
       isTest: Boolean(body.isTest),
     };
 
