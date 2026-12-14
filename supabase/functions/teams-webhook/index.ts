@@ -402,7 +402,7 @@ function buildWorkflowsPayload(input: {
   const titleText = input.isTest
     ? `Prueba de conexión${input.empresa ? ` — ${input.empresa}` : ''}`
     : isNotSent
-    ? `WhatsApp no enviado${input.empresa ? ` — ${input.empresa}` : ''}`
+    ? `Cliente no Avisado${input.empresa ? ` — ${input.empresa}` : ''}`
     : `Aviso enviado por WhatsApp${input.empresa ? ` — ${input.empresa}` : ''}`;
 
   const headerItems: Array<Record<string, unknown>> = [
@@ -502,14 +502,14 @@ function buildLegacyMessageCardPayload(input: {
     summary: input.isTest
       ? `Prueba de conexión${input.empresa ? ` - ${input.empresa}` : ''}`
       : isNotSent
-      ? `WhatsApp no enviado${input.empresa ? ` (${input.empresa})` : ''}: ${input.cliente}`
+      ? `Cliente no Avisado${input.empresa ? ` (${input.empresa})` : ''}: ${input.cliente}`
       : `Aviso WhatsApp${input.empresa ? ` (${input.empresa})` : ''}: ${input.cliente}`,
     sections: [
       {
         activityTitle: input.isTest
           ? `Prueba de conexión${suffix}`
           : isNotSent
-          ? `WhatsApp no enviado${suffix}`
+          ? `Cliente no Avisado${suffix}`
           : `Aviso enviado por WhatsApp${suffix}`,
         activitySubtitle: input.empresa ? `Canal ${input.empresa}` : 'Registro automático de envío',
         facts,

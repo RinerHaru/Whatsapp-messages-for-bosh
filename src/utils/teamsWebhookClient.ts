@@ -539,14 +539,14 @@ function buildClientFallbackPayload(params: {
         summary: params.isTest
           ? `Prueba de conexión${params.empresa ? ` - ${params.empresa}` : ''}`
           : isNotSent
-          ? `WhatsApp no enviado${params.empresa ? ` (${params.empresa})` : ''}: ${params.cliente}`
+          ? `Cliente no Avisado${params.empresa ? ` (${params.empresa})` : ''}: ${params.cliente}`
           : `Aviso WhatsApp${params.empresa ? ` (${params.empresa})` : ''}: ${params.cliente}`,
         sections: [
           {
             activityTitle: params.isTest
               ? `Prueba de conexión${params.empresa ? ` — ${params.empresa}` : ''}`
               : isNotSent
-              ? `WhatsApp no enviado${params.empresa ? ` — ${params.empresa}` : ''}`
+              ? `Cliente no Avisado${params.empresa ? ` — ${params.empresa}` : ''}`
               : `Aviso enviado por WhatsApp${params.empresa ? ` — ${params.empresa}` : ''}`,
             activitySubtitle: params.empresa ? `Canal ${params.empresa}` : 'Registro automático de envío',
             facts: facts.map(({ name, value }) => ({ name, value })),
@@ -580,7 +580,7 @@ function buildClientFallbackPayload(params: {
                     text: params.isTest
                       ? `Prueba de conexión${params.empresa ? ` — ${params.empresa}` : ''}`
                       : isNotSent
-                      ? `WhatsApp no enviado${params.empresa ? ` — ${params.empresa}` : ''}`
+                      ? `Cliente no Avisado${params.empresa ? ` — ${params.empresa}` : ''}`
                       : `Aviso enviado por WhatsApp${params.empresa ? ` — ${params.empresa}` : ''}`,
                     weight: 'Bolder',
                     size: 'Medium',
