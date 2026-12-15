@@ -19,13 +19,24 @@ import {
   DashboardPreferences,
   TeamsDispatchInfo,
 } from '../types';
+import { extractVendedorFromContact } from '../utils/teamsWebhookClient';
 import { ContactTableFilter } from './ContactsTable';
 
 export const DEFAULT_DASHBOARD_PREFS: DashboardPreferences = {
   selectedDataset: 'status',
   chartType: 'bar',
   companyScope: 'all',
-  visibleMetrics: ['total', 'sent', 'notSent', 'pending', 'topReason'],
+  sellerScope: 'all',
+  visibleMetrics: [
+    'total',
+    'sent',
+    'notSent',
+    'pending',
+    'topReason',
+    'topSellerSent',
+    'topSellerNotSent',
+    'successRate',
+  ],
 };
 
 const METRIC_DEFINITIONS: Array<{
@@ -40,11 +51,16 @@ const METRIC_DEFINITIONS: Array<{
   { id: 'successRate', label: 'Tasa de aviso' },
   { id: 'topReason', label: 'Motivo principal' },
   { id: 'teamsSent', label: 'Avisos Teams' },
+  { id: 'sellersCount', label: 'Vendedores activos' },
+  { id: 'topSellerSent', label: 'Mayor envío (vendedor)' },
+  { id: 'topSellerNotSent', label: 'Más no enviados (vendedor)' },
 ];
 
 const DATASET_OPTIONS: Array<{ key: DashboardDatasetKey; label: string }> = [
   { key: 'status', label: 'Estado remitos' },
   { key: 'reasons', label: 'Motivos no envío' },
+  { key: 'sellers', label: 'Por vendedor' },
+  { key: 'sellerNotSent', label: 'No env. vendedor' },
   { key: 'company', label: 'Empresas' },
   { key: 'timeline', label: 'Por hora' },
   { key: 'teams', label: 'Teams' },
@@ -73,6 +89,19 @@ interface ChartDatum {
   color: string;
   detail: string;
   filterKey?: ContactTableFilter;
+  sellerName?: string;
+}
+
+interface SellerStat {
+  name: string;
+  total: number;
+  sent: number;
+  pending: number;
+  notSent: number;
+  invalid: number;
+  successRate: number;
+  sortedReasons: Array<{ label: string; count: number; remitos: string[] }>;
+  topReason: string | null;
 }
 
 interface InteractiveDashboardProps {
@@ -118,16 +147,40 @@ export const InteractiveDashboard: React.FC<InteractiveDashboardProps> = ({
     selectedDataset: prefs?.selectedDataset || DEFAULT_DASHBOARD_PREFS.selectedDataset,
     chartType: prefs?.chartType || DEFAULT_DASHBOARD_PREFS.chartType,
     companyScope: prefs?.companyScope || DEFAULT_DASHBOARD_PREFS.companyScope,
+    sellerScope: prefs?.sellerScope || 'all',
     visibleMetrics:
       Array.isArray(prefs?.visibleMetrics) && prefs.visibleMetrics.length > 0
         ? prefs.visibleMetrics
         : DEFAULT_DASHBOARD_PREFS.visibleMetrics,
   };
 
-  const scopedContacts = useMemo(() => {
+  const companyFilteredContacts = useMemo(() => {
     if (safePrefs.companyScope === 'all') return contacts;
     return contacts.filter((c) => c.empresa === safePrefs.companyScope);
   }, [contacts, safePrefs.companyScope]);
+
+  const availableSellers = useMemo(() => {
+    const set = new Set<string>();
+    for (const c of companyFilteredContacts) {
+      const seller = extractVendedorFromContact(c, 'Sin vendedor');
+      set.add(seller);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'es'));
+  }, [companyFilteredContacts]);
+
+  const activeSellerScope =
+    safePrefs.sellerScope &&
+    safePrefs.sellerScope !== 'all' &&
+    availableSellers.includes(safePrefs.sellerScope)
+      ? safePrefs.sellerScope
+      : 'all';
+
+  const scopedContacts = useMemo(() => {
+    if (activeSellerScope === 'all') return companyFilteredContacts;
+    return companyFilteredContacts.filter(
+      (c) => extractVendedorFromContact(c, 'Sin vendedor') === activeSellerScope
+    );
+  }, [companyFilteredContacts, activeSellerScope]);
 
   const metrics = useMemo(() => {
     const total = scopedContacts.length;
@@ -169,8 +222,97 @@ export const InteractiveDashboard: React.FC<InteractiveDashboardProps> = ({
       (a, b) => b.count - a.count
     );
 
+    // Agregación por vendedor (sobre los contactos filtrados por empresa/alcance)
+    interface SellerAcc {
+      name: string;
+      total: number;
+      sent: number;
+      pending: number;
+      notSent: number;
+      invalid: number;
+      reasons: Map<string, { label: string; count: number; remitos: string[] }>;
+    }
+    const sellerMap = new Map<string, SellerAcc>();
+
+    for (const c of scopedContacts) {
+      const sellerName = extractVendedorFromContact(c, 'Sin vendedor');
+      let acc = sellerMap.get(sellerName);
+      if (!acc) {
+        acc = {
+          name: sellerName,
+          total: 0,
+          sent: 0,
+          pending: 0,
+          notSent: 0,
+          invalid: 0,
+          reasons: new Map(),
+        };
+        sellerMap.set(sellerName, acc);
+      }
+      acc.total += 1;
+      if (c.estado === 'Enviado') acc.sent += 1;
+      else if (c.estado === 'No enviado') {
+        acc.notSent += 1;
+        const rLabel = (c.motivoNoEnvio || 'Sin motivo especificado').trim();
+        const rKey = rLabel.toLowerCase();
+        const rExisting = acc.reasons.get(rKey);
+        const remLabel = c.pedido || c.nombre || 'Sin remito';
+        if (rExisting) {
+          rExisting.count += 1;
+          if (rExisting.remitos.length < 3) rExisting.remitos.push(remLabel);
+        } else {
+          acc.reasons.set(rKey, { label: rLabel, count: 1, remitos: [remLabel] });
+        }
+      } else {
+        acc.pending += 1;
+      }
+      if (!c.telefonoValido) acc.invalid += 1;
+    }
+
+    const sellerStats: SellerStat[] = Array.from(sellerMap.values())
+      .map((acc) => {
+        const sReasons = Array.from(acc.reasons.values()).sort(
+          (a, b) => b.count - a.count
+        );
+        return {
+          name: acc.name,
+          total: acc.total,
+          sent: acc.sent,
+          pending: acc.pending,
+          notSent: acc.notSent,
+          invalid: acc.invalid,
+          successRate: acc.total > 0 ? Math.round((acc.sent / acc.total) * 100) : 0,
+          sortedReasons: sReasons,
+          topReason: sReasons[0]?.label || null,
+        };
+      })
+      .sort((a, b) => b.total - a.total || b.sent - a.sent);
+
+    const assignedSellers = sellerStats.filter((s) => s.name !== 'Sin vendedor');
+    const sellersPool = assignedSellers.length > 0 ? assignedSellers : sellerStats;
+
+    const topSellerSent =
+      [...sellersPool]
+        .filter((s) => s.sent > 0)
+        .sort((a, b) => b.sent - a.sent || b.successRate - a.successRate)[0] || null;
+
+    const topSellerNotSent =
+      [...sellersPool]
+        .filter((s) => s.notSent > 0)
+        .sort((a, b) => b.notSent - a.notSent)[0] || null;
+
+    const totalDocuments = scopedContacts.reduce((acc, c) => {
+      const count = Math.max(
+        c.remitos?.length || (c.pedido ? 1 : 0),
+        c.facturas?.length || 0,
+        1
+      );
+      return acc + count;
+    }, 0);
+
     return {
       total,
+      totalDocuments,
       sent: sentContacts.length,
       notSent: notSentContacts.length,
       pending: pendingContacts.length,
@@ -182,6 +324,10 @@ export const InteractiveDashboard: React.FC<InteractiveDashboardProps> = ({
       teamsErrorCount,
       sortedReasons,
       notSentContacts,
+      sellerStats,
+      activeSellersCount: assignedSellers.length,
+      topSellerSent,
+      topSellerNotSent,
     };
   }, [scopedContacts, teamsStatuses]);
 
@@ -199,6 +345,40 @@ export const InteractiveDashboard: React.FC<InteractiveDashboardProps> = ({
           detail: `Remitos: ${item.remitos.join(', ')}${item.count > item.remitos.length ? '…' : ''}`,
           filterKey: 'No enviado',
         }));
+      }
+
+      case 'sellers': {
+        const palette = ['#0057D9', '#16A34A', '#111827', '#D97706', '#0D9488', '#4B5563'];
+        return metrics.sellerStats.slice(0, 8).map((s, idx) => ({
+          id: `seller-${idx}`,
+          label: s.name,
+          shortLabel: s.name.length > 14 ? `${s.name.slice(0, 13)}…` : s.name,
+          value: s.sent > 0 ? s.sent : s.total,
+          color: palette[idx % palette.length],
+          detail: `${s.sent} enviados de ${s.total} (${s.successRate}%) · ${s.pending} pend. · ${s.notSent} no env.${s.topReason ? ` · Motivo: ${s.topReason}` : ''}`,
+          sellerName: s.name,
+        }));
+      }
+
+      case 'sellerNotSent': {
+        const palette = ['#E20015', '#B91C1C', '#111827', '#D97706', '#4B5563', '#0057D9'];
+        return metrics.sellerStats
+          .filter((s) => s.notSent > 0)
+          .sort((a, b) => b.notSent - a.notSent)
+          .slice(0, 8)
+          .map((s, idx) => ({
+            id: `seller-ns-${idx}`,
+            label: s.name,
+            shortLabel: s.name.length > 14 ? `${s.name.slice(0, 13)}…` : s.name,
+            value: s.notSent,
+            color: palette[idx % palette.length],
+            detail:
+              s.sortedReasons.length > 0
+                ? s.sortedReasons.map((r) => `${r.label} (${r.count})`).join(' · ')
+                : `${s.notSent} mensajes sin enviar`,
+            filterKey: 'No enviado',
+            sellerName: s.name,
+          }));
       }
 
       case 'company': {
@@ -394,6 +574,12 @@ export const InteractiveDashboard: React.FC<InteractiveDashboardProps> = ({
   };
 
   const handleDatumClick = (datum: ChartDatum) => {
+    if (datum.sellerName) {
+      updatePrefs({
+        sellerScope: activeSellerScope === datum.sellerName ? 'all' : datum.sellerName,
+      });
+      return;
+    }
     if (datum.filterKey && onFilterTable) {
       onFilterTable(datum.filterKey);
     }
@@ -406,7 +592,9 @@ export const InteractiveDashboard: React.FC<InteractiveDashboardProps> = ({
           label: 'Remitos ingresados',
           value: String(metrics.total),
           sub:
-            metrics.jcCount > 0 || metrics.boschCount > 0
+            metrics.totalDocuments > metrics.total
+              ? `${metrics.totalDocuments} comprobantes agrupados`
+              : metrics.jcCount > 0 || metrics.boschCount > 0
               ? `JC ${metrics.jcCount} / Bosch ${metrics.boschCount}`
               : 'Total en lista',
           accent: 'text-neutral-900',
@@ -476,18 +664,58 @@ export const InteractiveDashboard: React.FC<InteractiveDashboardProps> = ({
           accent: 'text-[#0057D9]',
           filter: undefined,
         };
+      case 'sellersCount':
+        return {
+          label: 'Vendedores activos',
+          value: String(metrics.activeSellersCount),
+          sub:
+            metrics.topSellerSent
+              ? `Líder: ${metrics.topSellerSent.name}`
+              : 'Sin vendedores asignados',
+          accent: 'text-neutral-900',
+          filter: undefined,
+        };
+      case 'topSellerSent': {
+        const top = metrics.topSellerSent;
+        return {
+          label: 'Mayor envío (vendedor)',
+          value: top ? String(top.sent) : '0',
+          sub: top ? `${top.name} (${top.successRate}%)` : 'Sin envíos',
+          accent: top ? 'text-emerald-700' : 'text-neutral-500',
+          filter: 'Enviado' as ContactTableFilter,
+        };
+      }
+      case 'topSellerNotSent': {
+        const topNs = metrics.topSellerNotSent;
+        return {
+          label: 'Más no enviados (vendedor)',
+          value: topNs ? String(topNs.notSent) : '0',
+          sub: topNs
+            ? `${topNs.name}${topNs.topReason ? ` · ${topNs.topReason}` : ''}`
+            : 'Sin incidencias',
+          accent: topNs ? 'text-[#E20015]' : 'text-neutral-500',
+          filter: 'No enviado' as ContactTableFilter,
+        };
+      }
     }
   };
 
   const renderChart = () => {
-    const hasValues = chartData.length > 0 && (totalChartSum > 0 || safePrefs.selectedDataset === 'status' || safePrefs.selectedDataset === 'company');
+    const hasValues =
+      chartData.length > 0 &&
+      (totalChartSum > 0 ||
+        safePrefs.selectedDataset === 'status' ||
+        safePrefs.selectedDataset === 'company');
 
     if (!hasValues) {
       return (
         <div className="h-56 flex flex-col items-center justify-center text-center px-4 border border-dashed border-neutral-200 rounded-md bg-neutral-50/40">
           <p className="text-xs font-medium text-neutral-700">
-            {safePrefs.selectedDataset === 'reasons'
+            {safePrefs.selectedDataset === 'reasons' ||
+            safePrefs.selectedDataset === 'sellerNotSent'
               ? 'Aún no hay remitos marcados como no enviados'
+              : safePrefs.selectedDataset === 'sellers'
+              ? 'No hay vendedores registrados en los contactos actuales'
               : safePrefs.selectedDataset === 'timeline'
               ? 'Sin actividad horaria registrada todavía'
               : 'Sin datos disponibles para graficar'}
@@ -883,6 +1111,26 @@ export const InteractiveDashboard: React.FC<InteractiveDashboardProps> = ({
                 <option value="Bosch & Cia">Bosch & Cia</option>
               </select>
 
+              {availableSellers.length > 0 && (
+                <select
+                  value={activeSellerScope}
+                  onChange={(e) =>
+                    updatePrefs({
+                      sellerScope: e.target.value,
+                    })
+                  }
+                  aria-label="Filtrar vendedor en el dashboard"
+                  className="bg-white border border-neutral-300 rounded-md px-2.5 py-1.5 text-xs text-neutral-800 focus:outline-none focus:ring-2 focus:ring-[#0057D9]/25 cursor-pointer max-w-[180px]"
+                >
+                  <option value="all">Todos los vendedores</option>
+                  {availableSellers.map((seller) => (
+                    <option key={seller} value={seller}>
+                      {seller}
+                    </option>
+                  ))}
+                </select>
+              )}
+
               <div className="inline-flex items-center gap-1 p-1 bg-neutral-100 rounded-md">
                 {CHART_TYPE_OPTIONS.map((ct) => {
                   const active = safePrefs.chartType === ct.key;
@@ -960,41 +1208,43 @@ export const InteractiveDashboard: React.FC<InteractiveDashboardProps> = ({
           )}
 
           {/* Cuadrícula de métricas seleccionadas por el usuario */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-px bg-neutral-200 border border-neutral-200 rounded-md overflow-hidden">
-            {safePrefs.visibleMetrics.map((metricId) => {
-              const info = renderMetricValue(metricId);
-              return (
-                <button
-                  key={metricId}
-                  type="button"
-                  onClick={() => {
-                    if (info.filter && onFilterTable) {
-                      onFilterTable(info.filter);
-                    }
-                  }}
-                  className={`bg-white px-4 py-3 text-left transition-colors ${
-                    info.filter && onFilterTable
-                      ? 'hover:bg-neutral-50 cursor-pointer'
-                      : 'cursor-default'
-                  }`}
-                >
-                  <div className="text-[11px] font-medium text-neutral-500 truncate">
-                    {info.label}
-                  </div>
-                  <div
-                    className={`mt-1 text-xl font-semibold font-mono tabular-nums ${info.accent}`}
+          <div className="border border-neutral-200 rounded-md overflow-hidden bg-white">
+            <div className="grid grid-cols-2 sm:grid-cols-4 -mr-px -mb-px">
+              {safePrefs.visibleMetrics.map((metricId) => {
+                const info = renderMetricValue(metricId);
+                return (
+                  <button
+                    key={metricId}
+                    type="button"
+                    onClick={() => {
+                      if (info.filter && onFilterTable) {
+                        onFilterTable(info.filter);
+                      }
+                    }}
+                    className={`bg-white px-4 py-3 text-left border-r border-b border-neutral-200 transition-colors ${
+                      info.filter && onFilterTable
+                        ? 'hover:bg-neutral-50 cursor-pointer'
+                        : 'cursor-default'
+                    }`}
                   >
-                    {info.value}
-                  </div>
-                  <div
-                    className="mt-0.5 text-[11px] text-neutral-500 truncate"
-                    title={info.sub}
-                  >
-                    {info.sub}
-                  </div>
-                </button>
-              );
-            })}
+                    <div className="text-[11px] font-medium text-neutral-500 truncate">
+                      {info.label}
+                    </div>
+                    <div
+                      className={`mt-1 text-xl font-semibold font-mono tabular-nums ${info.accent}`}
+                    >
+                      {info.value}
+                    </div>
+                    <div
+                      className="mt-0.5 text-[11px] text-neutral-500 truncate"
+                      title={info.sub}
+                    >
+                      {info.sub}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           {/* Área de gráfico interactivo + detalle en tiempo real */}
@@ -1005,8 +1255,19 @@ export const InteractiveDashboard: React.FC<InteractiveDashboardProps> = ({
 
             {/* Panel lateral de lectura en tiempo real */}
             <div className="lg:col-span-4 border border-neutral-200 rounded-md p-4 bg-neutral-50/50 space-y-3">
-              <div className="text-xs font-semibold text-neutral-900">
-                Detalle en tiempo real
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-neutral-900">
+                  Detalle en tiempo real
+                </span>
+                {activeSellerScope !== 'all' && (
+                  <button
+                    type="button"
+                    onClick={() => updatePrefs({ sellerScope: 'all' })}
+                    className="text-[11px] font-medium text-[#0057D9] hover:underline cursor-pointer"
+                  >
+                    Ver todos
+                  </button>
+                )}
               </div>
 
               {activeDatum ? (
@@ -1020,15 +1281,35 @@ export const InteractiveDashboard: React.FC<InteractiveDashboardProps> = ({
                     </span>
                   </div>
                   <p className="text-[11px] text-neutral-500">{activeDatum.detail}</p>
-                  {activeDatum.filterKey && onFilterTable && (
-                    <button
-                      type="button"
-                      onClick={() => onFilterTable(activeDatum.filterKey!)}
-                      className="mt-1 text-[11px] font-medium text-[#0057D9] hover:underline cursor-pointer"
-                    >
-                      Filtrar en la tabla
-                    </button>
-                  )}
+                  <div className="flex flex-wrap items-center gap-3">
+                    {activeDatum.sellerName && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updatePrefs({
+                            sellerScope:
+                              activeSellerScope === activeDatum.sellerName
+                                ? 'all'
+                                : activeDatum.sellerName,
+                          })
+                        }
+                        className="mt-1 text-[11px] font-medium text-[#0057D9] hover:underline cursor-pointer"
+                      >
+                        {activeSellerScope === activeDatum.sellerName
+                          ? 'Mostrar todos los vendedores'
+                          : 'Filtrar este vendedor'}
+                      </button>
+                    )}
+                    {activeDatum.filterKey && onFilterTable && (
+                      <button
+                        type="button"
+                        onClick={() => onFilterTable(activeDatum.filterKey!)}
+                        className="mt-1 text-[11px] font-medium text-[#0057D9] hover:underline cursor-pointer"
+                      >
+                        Filtrar en la tabla
+                      </button>
+                    )}
+                  </div>
                 </div>
               ) : (
                 <p className="text-[11px] text-neutral-400">
@@ -1046,24 +1327,126 @@ export const InteractiveDashboard: React.FC<InteractiveDashboardProps> = ({
                   </p>
                 ) : (
                   <div className="space-y-1.5 max-h-36 overflow-y-auto">
-                    {metrics.notSentContacts.slice(0, 5).map((c) => (
-                      <div
-                        key={c.id}
-                        className="text-[11px] flex items-baseline justify-between gap-2"
-                      >
-                        <span className="text-neutral-800 font-medium truncate">
-                          {c.pedido || c.nombre}
-                        </span>
-                        <span className="text-[#E20015] truncate max-w-[55%] text-right">
-                          {c.motivoNoEnvio || 'Sin motivo'}
-                        </span>
-                      </div>
-                    ))}
+                    {metrics.notSentContacts.slice(0, 5).map((c) => {
+                      const sellerLabel = extractVendedorFromContact(c, '');
+                      return (
+                        <div
+                          key={c.id}
+                          className="text-[11px] flex items-baseline justify-between gap-2"
+                        >
+                          <span className="text-neutral-800 font-medium truncate">
+                            {c.pedido || c.nombre}
+                            {sellerLabel && sellerLabel !== 'No especificado'
+                              ? ` · ${sellerLabel}`
+                              : ''}
+                          </span>
+                          <span className="text-[#E20015] truncate max-w-[50%] text-right shrink-0">
+                            {c.motivoNoEnvio || 'Sin motivo'}
+                          </span>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>
             </div>
           </div>
+
+          {/* Desempeño por vendedor: enviados, no enviados y motivos en tiempo real */}
+          {metrics.sellerStats.length > 0 && (
+            <div className="border border-neutral-200 rounded-md overflow-hidden bg-white">
+              <div className="px-4 py-2.5 bg-neutral-50 border-b border-neutral-200 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-baseline gap-2">
+                  <h3 className="text-xs font-semibold text-neutral-900">
+                    Desempeño por vendedor
+                  </h3>
+                  <span className="text-[11px] font-mono tabular-nums text-neutral-500">
+                    {metrics.sellerStats.length} vendedor
+                    {metrics.sellerStats.length === 1 ? '' : 'es'} · {metrics.sent} enviados ·{' '}
+                    <span className={metrics.notSent > 0 ? 'text-[#E20015]' : ''}>
+                      {metrics.notSent} no enviados
+                    </span>
+                  </span>
+                </div>
+                {activeSellerScope !== 'all' && (
+                  <button
+                    type="button"
+                    onClick={() => updatePrefs({ sellerScope: 'all' })}
+                    className="text-[11px] font-medium text-[#0057D9] hover:underline cursor-pointer"
+                  >
+                    Mostrar todos los vendedores
+                  </button>
+                )}
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs text-neutral-700">
+                  <thead className="bg-white text-[11px] font-medium text-neutral-500 border-b border-neutral-200">
+                    <tr>
+                      <th className="px-4 py-2">Vendedor</th>
+                      <th className="px-3 py-2 text-right">Asignados</th>
+                      <th className="px-3 py-2 text-right">Enviados</th>
+                      <th className="px-3 py-2 text-right">Pendientes</th>
+                      <th className="px-3 py-2 text-right">No enviados</th>
+                      <th className="px-4 py-2">Motivos de no envío</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-neutral-100">
+                    {metrics.sellerStats.map((s) => {
+                      const isScopedSeller = activeSellerScope === s.name;
+                      return (
+                        <tr
+                          key={s.name}
+                          onClick={() =>
+                            updatePrefs({
+                              sellerScope: isScopedSeller ? 'all' : s.name,
+                            })
+                          }
+                          className={`transition-colors cursor-pointer ${
+                            isScopedSeller ? 'bg-blue-50/40' : 'hover:bg-neutral-50/80'
+                          }`}
+                        >
+                          <td className="px-4 py-2 font-medium text-neutral-900 whitespace-nowrap">
+                            {s.name}
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono tabular-nums text-neutral-800">
+                            {s.total}
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono tabular-nums text-emerald-700">
+                            {s.sent}{' '}
+                            <span className="text-[10px] text-neutral-400">
+                              ({s.successRate}%)
+                            </span>
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono tabular-nums text-amber-700">
+                            {s.pending}
+                          </td>
+                          <td
+                            className={`px-3 py-2 text-right font-mono tabular-nums font-medium ${
+                              s.notSent > 0 ? 'text-[#E20015]' : 'text-neutral-400'
+                            }`}
+                          >
+                            {s.notSent}
+                          </td>
+                          <td className="px-4 py-2 text-[11px] text-neutral-600">
+                            {s.sortedReasons.length > 0 ? (
+                              <span className="text-[#E20015]">
+                                {s.sortedReasons
+                                  .map((r) => `${r.label} (${r.count})`)
+                                  .join(' · ')}
+                              </span>
+                            ) : (
+                              <span className="text-neutral-400">Sin incidencias</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </section>

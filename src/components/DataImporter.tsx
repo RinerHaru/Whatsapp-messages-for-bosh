@@ -9,7 +9,7 @@ import {
   Layers,
 } from 'lucide-react';
 import { ColumnMapping, Contact, ImportStats } from '../types';
-import { parseCSVData } from '../utils/csvParser';
+import { groupParsedContacts, parseCSVData } from '../utils/csvParser';
 import { fetchSpreadsheetData, convertExcelToCSV } from '../utils/excelParser';
 
 interface DataImporterProps {
@@ -317,10 +317,11 @@ export const DataImporter: React.FC<DataImporterProps> = ({
       }
 
       const mergedHeaders = Array.from(allHeadersSet);
-      const stats = onImportSuccess(allContacts, mergedHeaders, detectedMap, undefined, 'append');
+      const groupedContacts = groupParsedContacts(allContacts);
+      const stats = onImportSuccess(groupedContacts, mergedHeaders, detectedMap, undefined, 'append');
 
       setSuccessInfo(
-        `${excelSheetNames.length} hojas importadas · ${stats?.addedCount ?? allContacts.length} contactos añadidos`
+        `${excelSheetNames.length} hojas importadas · ${stats?.addedCount ?? groupedContacts.length} contactos añadidos`
       );
     } catch (err: any) {
       setErrorMessage(`Error al procesar las hojas: ${err.message || err}`);

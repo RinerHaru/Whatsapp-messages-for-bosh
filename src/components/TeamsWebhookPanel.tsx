@@ -12,6 +12,7 @@ import { Contact, TeamsCompatibilityMode, TeamsWebhookConfig } from '../types';
 import {
   detectTeamsUrlType,
   extractFacturaFromContact,
+  extractRemitoFromContact,
   extractVendedorFromContact,
   formatTeamsTimestamp,
   hasAnyTeamsWebhookConfigured,
@@ -320,6 +321,9 @@ export const TeamsWebhookPanel: React.FC<TeamsWebhookPanelProps> = ({
   const previewFactura = selectedContact
     ? extractFacturaFromContact(selectedContact)
     : '131059983';
+  const previewRemito = selectedContact
+    ? extractRemitoFromContact(selectedContact)
+    : '18178573';
   const previewTimestamp = formatTeamsTimestamp(new Date());
 
   const hasSavedAny = hasAnyTeamsWebhookConfigured(config);
@@ -622,12 +626,24 @@ export const TeamsWebhookPanel: React.FC<TeamsWebhookPanelProps> = ({
                       {previewVendedor}
                     </dd>
                   </div>
-                  <div className="flex items-center justify-between gap-3">
-                    <dt className="text-neutral-500">Factura</dt>
-                    <dd className="font-mono tabular-nums font-medium text-neutral-900 text-right">
+                  <div className="flex items-start justify-between gap-3">
+                    <dt className="text-neutral-500 shrink-0">
+                      {previewFactura.includes(',') ? 'Facturas' : 'Factura'}
+                    </dt>
+                    <dd className="font-mono tabular-nums font-medium text-neutral-900 text-right break-words">
                       {previewFactura}
                     </dd>
                   </div>
+                  {previewRemito && previewRemito !== previewFactura && (
+                    <div className="flex items-start justify-between gap-3">
+                      <dt className="text-neutral-500 shrink-0">
+                        {previewRemito.includes(',') ? 'Remitos' : 'Remito'}
+                      </dt>
+                      <dd className="font-mono tabular-nums font-medium text-neutral-900 text-right break-words">
+                        {previewRemito}
+                      </dd>
+                    </div>
+                  )}
                   <div className="flex items-center justify-between gap-3 pt-1.5 border-t border-neutral-100">
                     <dt className="text-neutral-500">Fecha</dt>
                     <dd className="font-mono tabular-nums text-[11px] text-neutral-700 text-right">

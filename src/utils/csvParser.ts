@@ -150,8 +150,377 @@ export function autoDetectColumns(headers: string[]): ColumnMapping {
   return mapping;
 }
 
+function normalizeHeaderKey(key: string): string {
+  return key
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+function normalizeGroupText(value: string): string {
+  return value
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function appendUniqueValue(target: string[], rawValue?: string) {
+  const val = (rawValue || '').trim();
+  if (!val) return;
+  if (!target.includes(val)) {
+    target.push(val);
+  }
+}
+
+export function extractFacturasFromRecord(extra?: Record<string, string>): string[] {
+  const result: string[] = [];
+  if (!extra) return result;
+
+  const entries = Object.entries(extra);
+
+  // 1. Coincidencia exacta preferida para número de factura
+  for (const [key, val] of entries) {
+    const norm = normalizeHeaderKey(key);
+    if (
+      (norm === 'nro factura' ||
+        norm === 'nro de factura' ||
+        norm === 'numero factura' ||
+        norm === 'numero de factura' ||
+        norm === 'n factura' ||
+        norm === 'factura' ||
+        norm === 'comprobante') &&
+      val &&
+      String(val).trim()
+    ) {
+      appendUniqueValue(result, String(val));
+    }
+  }
+
+  if (result.length > 0) return result;
+
+  // 2. Coincidencia parcial excluyendo campos de dirección/fecha/importe
+  for (const [key, val] of entries) {
+    const norm = normalizeHeaderKey(key);
+    if (
+      (norm.includes('factura') || norm.includes('comprobante')) &&
+      !norm.includes('dir') &&
+      !norm.includes('fecha') &&
+      !norm.includes('monto') &&
+      !norm.includes('total') &&
+      !norm.includes('tipo') &&
+      !norm.includes('importe') &&
+      val &&
+      String(val).trim()
+    ) {
+      appendUniqueValue(result, String(val));
+    }
+  }
+
+  return result;
+}
+
+function extractRemitosAndFacturasFromRow(
+  cleanPedido: string,
+  pedidoCol: string,
+  extra?: Record<string, string>
+): { remitos: string[]; facturas: string[] } {
+  const remitos: string[] = [];
+  const facturas = extractFacturasFromRecord(extra);
+  const normPedidoCol = normalizeHeaderKey(pedidoCol || '');
+  const isPedidoColFactura = normPedidoCol.includes('factura') && !normPedidoCol.includes('remito');
+
+  if (isPedidoColFactura) {
+    if (cleanPedido) {
+      appendUniqueValue(facturas, cleanPedido);
+    }
+    if (extra) {
+      for (const [key, val] of Object.entries(extra)) {
+        const norm = normalizeHeaderKey(key);
+        if (
+          norm.includes('remito') &&
+          !norm.includes('fecha') &&
+          !norm.includes('dir') &&
+          val &&
+          String(val).trim()
+        ) {
+          appendUniqueValue(remitos, String(val));
+        }
+      }
+    }
+  } else {
+    if (cleanPedido) {
+      appendUniqueValue(remitos, cleanPedido);
+    } else if (extra) {
+      for (const [key, val] of Object.entries(extra)) {
+        const norm = normalizeHeaderKey(key);
+        if (
+          norm.includes('remito') &&
+          !norm.includes('fecha') &&
+          !norm.includes('dir') &&
+          val &&
+          String(val).trim()
+        ) {
+          appendUniqueValue(remitos, String(val));
+        }
+      }
+    }
+  }
+
+  return { remitos, facturas };
+}
+
+function mergeDatosExtraRecords(
+  records: Array<Record<string, string> | undefined>
+): Record<string, string> {
+  const valueMap = new Map<string, string[]>();
+
+  for (const rec of records) {
+    if (!rec) continue;
+    for (const [key, rawVal] of Object.entries(rec)) {
+      const val = String(rawVal ?? '').trim();
+      if (!valueMap.has(key)) {
+        valueMap.set(key, []);
+      }
+      if (val) {
+        const list = valueMap.get(key)!;
+        if (!list.includes(val)) {
+          list.push(val);
+        }
+      }
+    }
+  }
+
+  const merged: Record<string, string> = {};
+  for (const [key, vals] of valueMap.entries()) {
+    merged[key] = vals.join(', ');
+  }
+  return merged;
+}
+
+function buildContactGroupKey(contact: Contact): string | null {
+  const nameKey = normalizeGroupText(contact.nombre || '');
+  const digitsFormatted = (contact.telefonoFormateado || '').replace(/\D/g, '');
+  const digitsRaw = (contact.telefono || '').replace(/\D/g, '');
+  const rawPhoneTrimmed = normalizeGroupText(contact.telefono || '');
+  const phoneKey = digitsFormatted || digitsRaw || rawPhoneTrimmed;
+
+  // No fusionar registros sin nombre o sin teléfono identificable
+  if (!nameKey || !phoneKey) {
+    return null;
+  }
+
+  const empresaKey = contact.empresa
+    ? normalizeGroupText(contact.empresa)
+    : '__sin_empresa__';
+
+  return `${nameKey}||${phoneKey}||${empresaKey}`;
+}
+
 /**
- * Procesa texto CSV y devuelve contactos formateados y columnas detectadas
+ * Agrupa contactos dentro de una misma planilla/archivo importado cuando coinciden
+ * nombre de cliente, teléfono normalizado y empresa, consolidando sus remitos y facturas.
+ */
+export function groupParsedContacts(contacts: Contact[]): Contact[] {
+  interface GroupAccumulator {
+    base: Contact;
+    remitos: string[];
+    facturas: string[];
+    extraList: Array<Record<string, string> | undefined>;
+    sourceRows: Record<string, string>[];
+    origins: string[];
+    rowCount: number;
+  }
+
+  const orderedItems: Array<
+    { kind: 'single'; contact: Contact } | { kind: 'group'; group: GroupAccumulator }
+  > = [];
+  const groupByKey = new Map<string, GroupAccumulator>();
+
+  for (const c of contacts) {
+    const initialRemitos = c.remitos && c.remitos.length > 0 ? [...c.remitos] : [];
+    const initialFacturas = c.facturas && c.facturas.length > 0 ? [...c.facturas] : [];
+
+    if (initialRemitos.length === 0 && c.pedido) {
+      appendUniqueValue(initialRemitos, c.pedido);
+    }
+    if (initialFacturas.length === 0 && c.datosExtra) {
+      for (const f of extractFacturasFromRecord(c.datosExtra)) {
+        appendUniqueValue(initialFacturas, f);
+      }
+    }
+
+    const rowCountIncrement = c.groupedRowCount && c.groupedRowCount > 1 ? c.groupedRowCount : 1;
+    const rowsFromContact =
+      c.groupedRows && c.groupedRows.length > 0
+        ? c.groupedRows
+        : c.datosExtra
+        ? [c.datosExtra]
+        : [];
+
+    const groupKey = buildContactGroupKey(c);
+
+    if (!groupKey) {
+      orderedItems.push({
+        kind: 'single',
+        contact: {
+          ...c,
+          remitos: initialRemitos.length > 0 ? initialRemitos : undefined,
+          facturas: initialFacturas.length > 0 ? initialFacturas : undefined,
+          pedido:
+            initialRemitos.length > 0
+              ? initialRemitos.join(', ')
+              : initialFacturas.join(', ') || c.pedido,
+        },
+      });
+      continue;
+    }
+
+    const existing = groupByKey.get(groupKey);
+    if (!existing) {
+      const acc: GroupAccumulator = {
+        base: c,
+        remitos: initialRemitos,
+        facturas: initialFacturas,
+        extraList: [c.datosExtra],
+        sourceRows: [...rowsFromContact],
+        origins: c.origenArchivo ? [c.origenArchivo] : [],
+        rowCount: rowCountIncrement,
+      };
+      groupByKey.set(groupKey, acc);
+      orderedItems.push({ kind: 'group', group: acc });
+    } else {
+      for (const r of initialRemitos) appendUniqueValue(existing.remitos, r);
+      for (const f of initialFacturas) appendUniqueValue(existing.facturas, f);
+      existing.extraList.push(c.datosExtra);
+      existing.sourceRows.push(...rowsFromContact);
+      if (c.origenArchivo && !existing.origins.includes(c.origenArchivo)) {
+        existing.origins.push(c.origenArchivo);
+      }
+      existing.rowCount += rowCountIncrement;
+      if (!existing.base.empresaPrefix && c.empresaPrefix) {
+        existing.base = { ...existing.base, empresaPrefix: c.empresaPrefix };
+      }
+    }
+  }
+
+  return orderedItems.map((item) => {
+    if (item.kind === 'single') {
+      return item.contact;
+    }
+
+    const { group } = item;
+    const mergedExtra =
+      group.extraList.length > 1
+        ? mergeDatosExtraRecords(group.extraList)
+        : group.base.datosExtra;
+
+    const finalPedido =
+      group.remitos.length > 0
+        ? group.remitos.join(', ')
+        : group.facturas.length > 0
+        ? group.facturas.join(', ')
+        : group.base.pedido;
+
+    return {
+      ...group.base,
+      pedido: finalPedido,
+      remitos: group.remitos.length > 0 ? group.remitos : undefined,
+      facturas: group.facturas.length > 0 ? group.facturas : undefined,
+      groupedRowCount: group.rowCount > 1 ? group.rowCount : undefined,
+      groupedRows: group.rowCount > 1 && group.sourceRows.length > 1 ? group.sourceRows : undefined,
+      datosExtra: mergedExtra,
+      origenArchivo:
+        group.origins.length > 0 ? group.origins.join(' · ') : group.base.origenArchivo,
+    };
+  });
+}
+
+/**
+ * Recalcula un contacto (individual o agrupado) cuando el usuario cambia el mapeo de columnas
+ */
+export function recomputeContactWithMapping(
+  contact: Contact,
+  newMapping: ColumnMapping,
+  defaultCountryCode = 'auto'
+): Contact {
+  const rows =
+    contact.groupedRows && contact.groupedRows.length > 1
+      ? contact.groupedRows
+      : contact.datosExtra
+      ? [contact.datosExtra]
+      : null;
+
+  if (!rows) return contact;
+
+  const remitos: string[] = [];
+  const facturas: string[] = [];
+  let detectedEmpresa = contact.empresa;
+  let detectedPrefix = contact.empresaPrefix;
+
+  const firstRow = rows[0];
+  const newNombre =
+    newMapping.nombreCol && firstRow[newMapping.nombreCol] !== undefined
+      ? String(firstRow[newMapping.nombreCol]).trim()
+      : contact.nombre;
+  const newTel =
+    newMapping.telefonoCol && firstRow[newMapping.telefonoCol] !== undefined
+      ? String(firstRow[newMapping.telefonoCol]).trim()
+      : contact.telefono;
+
+  for (const row of rows) {
+    const rawPed =
+      newMapping.pedidoCol && row[newMapping.pedidoCol] !== undefined
+        ? String(row[newMapping.pedidoCol]).trim()
+        : '';
+    const extracted = extractRemitosAndFacturasFromRow(rawPed, newMapping.pedidoCol, row);
+    for (const r of extracted.remitos) appendUniqueValue(remitos, r);
+    for (const f of extracted.facturas) appendUniqueValue(facturas, f);
+
+    if (!detectedEmpresa) {
+      const empRes = detectEmpresaFromRemito(rawPed || contact.pedido, row);
+      if (empRes.empresa) {
+        detectedEmpresa = empRes.empresa;
+        detectedPrefix = empRes.matchedPrefix;
+      }
+    }
+  }
+
+  const phoneRes = sanitizeAndFormatPhone(newTel, defaultCountryCode);
+  const finalPedido =
+    remitos.length > 0
+      ? remitos.join(', ')
+      : facturas.length > 0
+      ? facturas.join(', ')
+      : contact.pedido;
+
+  if (!detectedEmpresa) {
+    const empRes = detectEmpresaFromRemito(finalPedido, contact.datosExtra);
+    detectedEmpresa = empRes.empresa;
+    detectedPrefix = empRes.matchedPrefix;
+  }
+
+  return {
+    ...contact,
+    nombre: newNombre,
+    telefono: newTel,
+    telefonoFormateado: phoneRes.formatted,
+    telefonoValido: phoneRes.isValid,
+    telefonoError: phoneRes.error,
+    paisDetectado: phoneRes.country,
+    pedido: finalPedido,
+    remitos: remitos.length > 0 ? remitos : undefined,
+    facturas: facturas.length > 0 ? facturas : undefined,
+    empresa: detectedEmpresa,
+    empresaPrefix: detectedPrefix,
+  };
+}
+
+/**
+ * Procesa texto CSV y devuelve contactos agrupados por cliente + teléfono + empresa
  */
 export function parseCSVData(
   csvText: string,
@@ -188,7 +557,7 @@ export function parseCSVData(
     ...overrideMapping,
   };
 
-  const contacts: Contact[] = rawRows.map((row, index) => {
+  const rowContacts: Contact[] = rawRows.map((row, index) => {
     const nombre = detectedMapping.nombreCol ? row[detectedMapping.nombreCol] || '' : '';
     const rawTelefono = detectedMapping.telefonoCol ? row[detectedMapping.telefonoCol] || '' : '';
     const pedido = detectedMapping.pedidoCol ? row[detectedMapping.pedidoCol] || '' : '';
@@ -202,7 +571,18 @@ export function parseCSVData(
     }
 
     const cleanPedido = String(pedido).trim();
+    const { remitos, facturas } = extractRemitosAndFacturasFromRow(
+      cleanPedido,
+      detectedMapping.pedidoCol,
+      extra
+    );
     const empresaResult = detectEmpresaFromRemito(cleanPedido, extra);
+    const resolvedPedido =
+      remitos.length > 0
+        ? remitos.join(', ')
+        : facturas.length > 0
+        ? facturas.join(', ')
+        : cleanPedido;
 
     return {
       id: `contact-${Date.now()}-${index}-${Math.random().toString(36).substring(2, 7)}`,
@@ -211,7 +591,9 @@ export function parseCSVData(
       telefonoFormateado: phoneResult.formatted,
       telefonoValido: phoneResult.isValid,
       telefonoError: phoneResult.error,
-      pedido: cleanPedido,
+      pedido: resolvedPedido,
+      remitos: remitos.length > 0 ? remitos : undefined,
+      facturas: facturas.length > 0 ? facturas : undefined,
       empresa: empresaResult.empresa,
       empresaPrefix: empresaResult.matchedPrefix,
       estado: 'Pendiente',
@@ -220,6 +602,8 @@ export function parseCSVData(
       origenArchivo: sourceName,
     };
   });
+
+  const contacts = groupParsedContacts(rowContacts);
 
   return {
     headers,

@@ -1,4 +1,5 @@
 import { Contact, TemplateConfig } from '../types';
+import { extractFacturasFromRecord } from './csvParser';
 
 export const DEFAULT_TEMPLATE =
   '¡Hola {nombre}! 👋 Te avisamos que tu pedido {pedido} ya está listo para ser despachado/retirado. ¡Te esperamos en {tienda}!';
@@ -18,6 +19,29 @@ export function formatMessage(
   const clean = (str: string) =>
     str.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
 
+  const remitosList =
+    contact.remitos && contact.remitos.length > 0
+      ? contact.remitos
+      : contact.pedido
+      ? [contact.pedido]
+      : [];
+  const facturasList =
+    contact.facturas && contact.facturas.length > 0
+      ? contact.facturas
+      : extractFacturasFromRecord(contact.datosExtra);
+
+  const remitosJoined = remitosList.join(', ');
+  const facturasJoined = facturasList.join(', ');
+
+  // Verificar si la plantilla ya incluye una variable explícita de factura
+  const templateLower = clean(template);
+  let hasExplicitFacturaTag =
+    templateLower.includes('{factura}') ||
+    templateLower.includes('{nro_factura}') ||
+    templateLower.includes('{nro factura}') ||
+    templateLower.includes('{nro de factura}') ||
+    templateLower.includes('{nro_de_factura}');
+
   // 1. Reemplazos de columnas dinámicas del CSV (datosExtra)
   if (contact.datosExtra) {
     const extraReplacements: Record<string, string> = {};
@@ -36,14 +60,23 @@ export function formatMessage(
         extraReplacements[`{${snakeKey}}`] = value;
       }
 
+      if (cleanKey.includes('factura') || cleanKey.includes('comprobante')) {
+        if (
+          templateLower.includes(`{${cleanKey}}`) ||
+          (snakeKey && templateLower.includes(`{${snakeKey}}`))
+        ) {
+          hasExplicitFacturaTag = true;
+        }
+      }
+
       // Alias inteligentes para columnas frecuentes de logística/facturación
       if (cleanKey.includes('remito')) {
-        extraReplacements['{remito}'] = value;
-        extraReplacements['{nro_remito}'] = value;
+        extraReplacements['{remito}'] = remitosJoined || value;
+        extraReplacements['{nro_remito}'] = remitosJoined || value;
       }
       if (cleanKey.includes('factura')) {
-        extraReplacements['{factura}'] = value;
-        extraReplacements['{nro_factura}'] = value;
+        extraReplacements['{factura}'] = facturasJoined || value;
+        extraReplacements['{nro_factura}'] = facturasJoined || value;
       }
       if (cleanKey.includes('fecha')) {
         extraReplacements['{fecha}'] = value;
@@ -81,13 +114,15 @@ export function formatMessage(
     }
   }
 
+  // Fallback para {remito}/{factura} si la plantilla los usa incluso cuando faltan en datosExtra
+  if (remitosJoined) {
+    message = message.replace(/\{remito\}|\{nro_remito\}/gi, remitosJoined);
+  }
+  if (facturasJoined) {
+    message = message.replace(/\{factura\}|\{nro_factura\}/gi, facturasJoined);
+  }
+
   // 2. Determinar el valor exacto de la empresa para {empresa}
-  // IMPORTANTE: Nunca debe mostrar la dirección o nombre del local (config.tienda).
-  // Prioridad:
-  // 1. Empresa detectada en el contacto (por prefijo de remito/factura)
-  // 2. Columna 'Empresa' / 'Compania' en los datos de la fila
-  // 3. Empresa configurada por el usuario en config.empresa
-  // 4. Empresa por defecto
   let detectedEmpresa = contact.empresa;
   if (!detectedEmpresa && contact.datosExtra) {
     for (const [k, v] of Object.entries(contact.datosExtra)) {
@@ -103,29 +138,101 @@ export function formatMessage(
 
   const finalEmpresa = detectedEmpresa || (config.empresa && config.empresa.trim()) || 'Juan Construye';
 
+  const baseOrderText = remitosJoined || contact.pedido || facturasJoined || '#000';
+  const combinedPedidoText =
+    facturasList.length > 0 &&
+    !hasExplicitFacturaTag &&
+    facturasJoined &&
+    facturasJoined !== remitosJoined
+      ? remitosList.length > 0
+        ? `${remitosJoined} (${facturasList.length > 1 ? 'Facturas' : 'Factura'}: ${facturasJoined})`
+        : facturasJoined
+      : baseOrderText;
+
   // 3. Variables principales protegidas con MÁXIMA PRIORIDAD
   // Estas NUNCA pueden ser desconfiguradas por una columna secundaria
+  const safeName = contact.nombre || 'estimado/a cliente';
+  const safePhone = contact.telefono || '';
+
   const coreReplacements: Record<string, string> = {
-    '{nombre}': contact.nombre || 'estimado/a cliente',
-    '{name}': contact.nombre || 'estimado/a cliente',
-    '{cliente}': contact.nombre || 'estimado/a cliente',
-    '{pedido}': contact.pedido || '#000',
-    '{order}': contact.pedido || '#000',
+    '{nombre}': safeName,
+    '{name}': safeName,
+    '{cliente}': safeName,
+    '{nombre_cliente}': safeName,
+    '{nombre cliente}': safeName,
+    '{nombre_de_cliente}': safeName,
+    '{nombre de cliente}': safeName,
+    '{nombre_del_cliente}': safeName,
+    '{nombre del cliente}': safeName,
+    '{cliente/proveedor}': safeName,
+    '{cliente_proveedor}': safeName,
+    '{razon_social}': safeName,
+    '{razon social}': safeName,
+    '{destinatario}': safeName,
+    '{titular}': safeName,
+    '{comprador}': safeName,
+    '{pedido}': combinedPedidoText,
+    '{order}': combinedPedidoText,
+    '{remito}': baseOrderText,
+    '{nro_remito}': baseOrderText,
+    '{nro de remito}': baseOrderText,
+    '{nro_de_remito}': baseOrderText,
+    '{factura}': facturasJoined || 'Sin factura',
+    '{nro_factura}': facturasJoined || 'Sin factura',
+    '{nro factura}': facturasJoined || 'Sin factura',
+    '{nro de factura}': facturasJoined || 'Sin factura',
+    '{nro_de_factura}': facturasJoined || 'Sin factura',
     '{empresa}': finalEmpresa,
     '{horario}': config.horario || 'Lunes a Viernes de 09:00 a 18:00',
     '{tienda}': config.tienda || 'nuestro local',
     '{local}': config.tienda || 'nuestro local',
     '{sucursal}': config.tienda || 'nuestro local',
     '{direccion_local}': config.tienda || 'nuestro local',
-    '{telefono}': contact.telefono || '',
-    '{phone}': contact.telefono || '',
-    '{celular}': contact.telefono || '',
+    '{telefono}': safePhone,
+    '{phone}': safePhone,
+    '{celular}': safePhone,
+    '{whatsapp}': safePhone,
   };
 
   for (const [placeholder, val] of Object.entries(coreReplacements)) {
     const regex = new RegExp(escapeRegExp(placeholder), 'gi');
-    message = message.replace(regex, val);
+    message = message.replace(regex, () => val);
   }
+
+  // 4. Respaldo final para etiquetas personalizadas heredadas de encabezados de planilla
+  // cuando se añade un contacto manual (evita que quede {Nombre de ...} sin reemplazar)
+  message = message.replace(/\{([^{}]+)\}/g, (fullMatch, rawTag) => {
+    const normTag = clean(String(rawTag)).replace(/[_\s/]+/g, ' ').trim();
+    if (normTag.includes('vendedor') || normTag.includes('asesor') || normTag.includes('ejecutivo')) {
+      return contact.datosExtra?.Vendedor || fullMatch;
+    }
+    if (
+      normTag === 'nombre' ||
+      normTag === 'cliente' ||
+      normTag.includes('cliente') ||
+      normTag.includes('destinatario') ||
+      normTag.includes('comprador') ||
+      normTag.includes('razon social') ||
+      normTag.includes('titular') ||
+      (normTag.includes('nombre') &&
+        !normTag.includes('producto') &&
+        !normTag.includes('empresa') &&
+        !normTag.includes('linea') &&
+        !normTag.includes('archivo'))
+    ) {
+      return safeName;
+    }
+    if (normTag.includes('telefono') || normTag.includes('celular') || normTag.includes('whatsapp')) {
+      return safePhone;
+    }
+    if (normTag.includes('remito') || normTag.includes('pedido') || normTag.includes('orden')) {
+      return baseOrderText;
+    }
+    if (normTag.includes('factura') || normTag.includes('comprobante')) {
+      return facturasJoined || fullMatch;
+    }
+    return fullMatch;
+  });
 
   return message;
 }

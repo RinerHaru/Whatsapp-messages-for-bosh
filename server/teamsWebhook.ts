@@ -142,14 +142,17 @@ function buildWorkflowsPayload(input: {
     facts.push({ title: 'Empresa:', value: input.empresa });
   }
 
+  const facturaLabel = input.factura.includes(',') ? 'N° de Facturas' : 'N° de Factura';
+  const remitoLabel = input.remito && input.remito.includes(',') ? 'N° de Remitos' : 'N° de Remito';
+
   facts.push(
     { title: 'Cliente:', value: input.cliente },
     { title: 'Vendedor:', value: input.vendedor },
-    { title: 'N° de Factura:', value: input.factura }
+    { title: `${facturaLabel}:`, value: input.factura }
   );
 
   if (input.remito && input.remito !== input.factura) {
-    facts.push({ title: 'N° de Remito:', value: input.remito });
+    facts.push({ title: `${remitoLabel}:`, value: input.remito });
   }
 
   if (input.notSentReason) {
@@ -238,14 +241,17 @@ function buildLegacyMessageCardPayload(input: {
     facts.push({ name: 'Empresa', value: input.empresa });
   }
 
+  const facturaLabel = input.factura.includes(',') ? 'N° de Facturas' : 'N° de Factura';
+  const remitoLabel = input.remito && input.remito.includes(',') ? 'N° de Remitos' : 'N° de Remito';
+
   facts.push(
     { name: 'Cliente', value: input.cliente },
     { name: 'Vendedor', value: input.vendedor },
-    { name: 'N° de Factura', value: input.factura }
+    { name: facturaLabel, value: input.factura }
   );
 
   if (input.remito && input.remito !== input.factura) {
-    facts.push({ name: 'N° de Remito', value: input.remito });
+    facts.push({ name: remitoLabel, value: input.remito });
   }
 
   if (input.notSentReason) {
@@ -313,10 +319,10 @@ export async function sendTeamsWebhookNotification(
   const cleanData = {
     cliente: sanitizeField(input.cliente, 'Cliente sin especificar'),
     vendedor: sanitizeField(input.vendedor, 'No especificado'),
-    factura: sanitizeField(input.factura, 'Sin factura'),
+    factura: sanitizeField(input.factura, 'Sin factura', 1200),
     fechaHora: sanitizeField(input.fechaHora, new Date().toLocaleString('es-UY')),
     empresa: input.empresa ? sanitizeField(input.empresa, '') : undefined,
-    remito: input.remito ? sanitizeField(input.remito, '') : undefined,
+    remito: input.remito ? sanitizeField(input.remito, '', 1200) : undefined,
     notSentReason: input.notSentReason ? sanitizeField(input.notSentReason, '', 240) : undefined,
     isTest: Boolean(input.isTest),
   };

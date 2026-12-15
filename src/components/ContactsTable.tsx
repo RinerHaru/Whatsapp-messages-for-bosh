@@ -13,10 +13,11 @@ import {
   Ban,
   Plus,
 } from 'lucide-react';
-import { Contact, TemplateConfig, TeamsWebhookConfig, TeamsDispatchInfo } from '../types';
+import { ColumnMapping, Contact, TemplateConfig, TeamsWebhookConfig, TeamsDispatchInfo } from '../types';
 import { formatMessage } from '../utils/messageFormatter';
+import { extractFacturasFromRecord } from '../utils/csvParser';
 import { buildWhatsAppLink, sanitizeAndFormatPhone, SUPPORTED_COUNTRIES } from '../utils/phoneFormatter';
-import { hasAnyTeamsWebhookConfigured } from '../utils/teamsWebhookClient';
+import { extractVendedorFromContact, hasAnyTeamsWebhookConfigured } from '../utils/teamsWebhookClient';
 import { AddContactModal } from './AddContactModal';
 
 export type ContactTableFilter =
@@ -51,6 +52,7 @@ interface ContactsTableProps {
   onAddNonDeliveryReason?: (reason: string) => void;
   onRemoveNonDeliveryReason?: (reason: string) => void;
   onMarkNotSent?: (contact: Contact, reason: string) => void;
+  columnMapping?: ColumnMapping;
 }
 
 interface RowMenuState {
@@ -86,6 +88,7 @@ export const ContactsTable: React.FC<ContactsTableProps> = ({
   onAddNonDeliveryReason,
   onRemoveNonDeliveryReason,
   onMarkNotSent,
+  columnMapping,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [internalFilter, setInternalFilter] = useState<ContactTableFilter>('all');
@@ -217,9 +220,13 @@ export const ContactsTable: React.FC<ContactsTableProps> = ({
 
   const filteredContacts = contacts.filter((c) => {
     const lowerSearch = searchTerm.toLowerCase();
+    const vendedorText = extractVendedorFromContact(c, '').toLowerCase();
     const matchesSearch =
       c.nombre.toLowerCase().includes(lowerSearch) ||
       c.pedido.toLowerCase().includes(lowerSearch) ||
+      (vendedorText && vendedorText !== 'no especificado' && vendedorText.includes(lowerSearch)) ||
+      (c.remitos && c.remitos.some((r) => r.toLowerCase().includes(lowerSearch))) ||
+      (c.facturas && c.facturas.some((f) => f.toLowerCase().includes(lowerSearch))) ||
       (c.empresa && c.empresa.toLowerCase().includes(lowerSearch)) ||
       (c.empresaPrefix && c.empresaPrefix.includes(searchTerm)) ||
       c.telefono.includes(searchTerm) ||
@@ -371,7 +378,7 @@ export const ContactsTable: React.FC<ContactsTableProps> = ({
               type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Buscar cliente, remito o teléfono..."
+              placeholder="Buscar cliente, remito, vendedor o teléfono..."
               className="text-xs pl-8 pr-3 py-2 border border-neutral-300 rounded-md w-full sm:w-60 focus:outline-none focus:ring-2 focus:ring-[#0057D9]/25 focus:border-[#0057D9] bg-white"
             />
           </div>
@@ -698,36 +705,97 @@ export const ContactsTable: React.FC<ContactsTableProps> = ({
                     </td>
 
                     {/* Empresa y remito */}
-                    <td className="px-4 py-2.5 max-w-xs">
-                      <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                        {contact.empresa === 'Juan Construye' ? (
-                          <span className="font-semibold text-[#0057D9]">Juan Construye</span>
-                        ) : contact.empresa === 'Bosch & Cia' ? (
-                          <span className="font-semibold text-[#E20015]">Bosch & Cia</span>
-                        ) : (
-                          <span className="text-neutral-500">Sin empresa</span>
-                        )}
-                        <span className="text-neutral-300" aria-hidden="true">·</span>
-                        <span className="font-mono tabular-nums text-neutral-900 font-medium truncate">
-                          {contact.pedido || 'Sin remito'}
-                        </span>
-                      </div>
+                    <td className="px-4 py-2.5 max-w-sm">
+                      {(() => {
+                        const remitoList =
+                          contact.remitos && contact.remitos.length > 0
+                            ? contact.remitos
+                            : contact.pedido
+                            ? [contact.pedido]
+                            : [];
+                        const facturaList =
+                          contact.facturas && contact.facturas.length > 0
+                            ? contact.facturas
+                            : extractFacturasFromRecord(contact.datosExtra);
+                        const remitoJoined = remitoList.join(', ');
+                        const facturaJoined = facturaList.join(', ');
+                        const showFacturasLine =
+                          facturaList.length > 0 && facturaJoined !== remitoJoined;
 
-                      {contact.datosExtra && Object.keys(contact.datosExtra).length > 0 && (
-                        <div className="mt-0.5 text-[11px] text-neutral-500 truncate">
-                          {Object.entries(contact.datosExtra)
-                            .filter(
-                              ([, v]) =>
-                                v &&
-                                v !== contact.pedido &&
-                                v !== contact.nombre &&
-                                v !== contact.telefono
-                            )
-                            .slice(0, 2)
-                            .map(([k, v]) => `${k}: ${v}`)
-                            .join(' · ')}
-                        </div>
-                      )}
+                        const extraText =
+                          contact.datosExtra && Object.keys(contact.datosExtra).length > 0
+                            ? Object.entries(contact.datosExtra)
+                                .filter(([k, v]) => {
+                                  if (!v) return false;
+                                  const lk = k.toLowerCase();
+                                  if (
+                                    lk.includes('remito') ||
+                                    lk.includes('factura') ||
+                                    lk.includes('comprobante') ||
+                                    lk.includes('empresa') ||
+                                    lk.includes('compan')
+                                  ) {
+                                    return false;
+                                  }
+                                  return (
+                                    v !== contact.pedido &&
+                                    v !== contact.nombre &&
+                                    v !== contact.telefono &&
+                                    v !== remitoJoined &&
+                                    v !== facturaJoined
+                                  );
+                                })
+                                .slice(0, 2)
+                                .map(([k, v]) => `${k}: ${v}`)
+                                .join(' · ')
+                            : '';
+
+                        return (
+                          <>
+                            <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-xs">
+                              {contact.empresa === 'Juan Construye' ? (
+                                <span className="font-semibold text-[#0057D9]">
+                                  Juan Construye
+                                </span>
+                              ) : contact.empresa === 'Bosch & Cia' ? (
+                                <span className="font-semibold text-[#E20015]">
+                                  Bosch & Cia
+                                </span>
+                              ) : (
+                                <span className="text-neutral-500">Sin empresa</span>
+                              )}
+                              <span className="text-neutral-300" aria-hidden="true">
+                                ·
+                              </span>
+                              <span className="font-mono tabular-nums text-neutral-900 font-medium break-words">
+                                {remitoJoined || facturaJoined || 'Sin remito'}
+                              </span>
+                              {remitoList.length > 1 && (
+                                <span className="text-[11px] font-mono tabular-nums text-neutral-400 whitespace-nowrap">
+                                  ({remitoList.length} remitos)
+                                </span>
+                              )}
+                            </div>
+
+                            {showFacturasLine && (
+                              <div className="mt-0.5 text-[11px] text-neutral-600 break-words">
+                                <span className="text-neutral-400">
+                                  {facturaList.length > 1 ? 'Facturas:' : 'Factura:'}{' '}
+                                </span>
+                                <span className="font-mono tabular-nums font-medium text-neutral-700">
+                                  {facturaJoined}
+                                </span>
+                              </div>
+                            )}
+
+                            {extraText && (
+                              <div className="mt-0.5 text-[11px] text-neutral-500 truncate">
+                                {extraText}
+                              </div>
+                            )}
+                          </>
+                        );
+                      })()}
                     </td>
 
                     {/* Estado */}
@@ -1065,6 +1133,7 @@ export const ContactsTable: React.FC<ContactsTableProps> = ({
           setIsAddModalOpen(false);
         }}
         defaultCountryCode={templateConfig.defaultCountryCode}
+        columnMapping={columnMapping}
       />
     </section>
   );

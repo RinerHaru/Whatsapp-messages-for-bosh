@@ -9,6 +9,10 @@ export interface Contact {
   telefonoValido: boolean;
   telefonoError?: string;
   pedido: string;
+  remitos?: string[];
+  facturas?: string[];
+  groupedRowCount?: number;
+  groupedRows?: Record<string, string>[];
   empresa?: EmpresaTipo;
   empresaPrefix?: string;
   estado: ContactStatus;
@@ -34,7 +38,14 @@ export interface ColumnMapping {
   pedidoCol: string;
 }
 
-export type DashboardDatasetKey = 'status' | 'reasons' | 'company' | 'timeline' | 'teams';
+export type DashboardDatasetKey =
+  | 'status'
+  | 'reasons'
+  | 'company'
+  | 'sellers'
+  | 'sellerNotSent'
+  | 'timeline'
+  | 'teams';
 export type DashboardChartType = 'bar' | 'horizontalBar' | 'donut' | 'area';
 export type DashboardCompanyScope = 'all' | 'Juan Construye' | 'Bosch & Cia';
 export type DashboardMetricId =
@@ -45,12 +56,16 @@ export type DashboardMetricId =
   | 'invalid'
   | 'successRate'
   | 'topReason'
-  | 'teamsSent';
+  | 'teamsSent'
+  | 'sellersCount'
+  | 'topSellerSent'
+  | 'topSellerNotSent';
 
 export interface DashboardPreferences {
   selectedDataset: DashboardDatasetKey;
   chartType: DashboardChartType;
   companyScope: DashboardCompanyScope;
+  sellerScope?: string;
   visibleMetrics: DashboardMetricId[];
 }
 

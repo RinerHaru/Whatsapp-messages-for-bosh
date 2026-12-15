@@ -13,7 +13,7 @@ import {
   HelpCircle,
   Sparkles
 } from 'lucide-react';
-import { Contact, EmpresaTipo } from '../types';
+import { ColumnMapping, Contact, EmpresaTipo } from '../types';
 import { sanitizeAndFormatPhone, SUPPORTED_COUNTRIES } from '../utils/phoneFormatter';
 import { detectEmpresaFromRemito } from '../utils/empresaDetector';
 
@@ -22,6 +22,7 @@ interface AddContactModalProps {
   onClose: () => void;
   onAddContact: (contact: Contact) => void;
   defaultCountryCode: string;
+  columnMapping?: ColumnMapping;
 }
 
 export const AddContactModal: React.FC<AddContactModalProps> = ({
@@ -29,6 +30,7 @@ export const AddContactModal: React.FC<AddContactModalProps> = ({
   onClose,
   onAddContact,
   defaultCountryCode,
+  columnMapping,
 }) => {
   const [nombre, setNombre] = useState('');
   const [telefono, setTelefono] = useState('');
@@ -102,14 +104,23 @@ export const AddContactModal: React.FC<AddContactModalProps> = ({
     const effective = getEffectiveEmpresa();
 
     // Guardar columnas extras para que funcionen las etiquetas en plantillas
+    const cleanFactura = factura.trim();
     const extra: Record<string, string> = {
       Nombre: cleanNombre,
       Telefono: cleanTel,
       Pedido: cleanPed,
       Remito: cleanPed,
+      'Nro de Remito': cleanPed,
     };
 
-    if (factura.trim()) extra['Factura'] = factura.trim();
+    if (columnMapping?.nombreCol) extra[columnMapping.nombreCol] = cleanNombre;
+    if (columnMapping?.telefonoCol) extra[columnMapping.telefonoCol] = cleanTel;
+    if (columnMapping?.pedidoCol && cleanPed) extra[columnMapping.pedidoCol] = cleanPed;
+
+    if (cleanFactura) {
+      extra['Factura'] = cleanFactura;
+      extra['Nro Factura'] = cleanFactura;
+    }
     if (vendedor.trim()) extra['Vendedor'] = vendedor.trim();
     if (fecha.trim()) extra['Fecha'] = fecha.trim();
     if (detalle.trim()) extra['Detalle'] = detalle.trim();
@@ -127,7 +138,9 @@ export const AddContactModal: React.FC<AddContactModalProps> = ({
       telefonoFormateado: phoneRes.formatted,
       telefonoValido: phoneRes.isValid,
       telefonoError: phoneRes.error,
-      pedido: cleanPed || 'Sin número',
+      pedido: cleanPed || cleanFactura || 'Sin número',
+      remitos: cleanPed ? [cleanPed] : undefined,
+      facturas: cleanFactura ? [cleanFactura] : undefined,
       empresa: effective.empresa,
       empresaPrefix: effective.prefix,
       estado,

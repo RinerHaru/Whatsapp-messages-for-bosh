@@ -405,6 +405,10 @@ export function extractVendedorFromContact(
 }
 
 export function extractFacturaFromContact(contact: Contact): string {
+  if (contact.facturas && contact.facturas.length > 0) {
+    return contact.facturas.join(', ');
+  }
+
   if (contact.datosExtra) {
     const entries = Object.entries(contact.datosExtra);
 
@@ -436,6 +440,7 @@ export function extractFacturaFromContact(contact: Contact): string {
         !norm.includes('monto') &&
         !norm.includes('total') &&
         !norm.includes('tipo') &&
+        !norm.includes('importe') &&
         val &&
         String(val).trim()
       ) {
@@ -445,6 +450,13 @@ export function extractFacturaFromContact(contact: Contact): string {
   }
 
   return 'Sin factura';
+}
+
+export function extractRemitoFromContact(contact: Contact): string | undefined {
+  if (contact.remitos && contact.remitos.length > 0) {
+    return contact.remitos.join(', ');
+  }
+  return contact.pedido && contact.pedido !== 'Sin número' ? contact.pedido : undefined;
 }
 
 export function formatTeamsTimestamp(date: Date = new Date()): string {
@@ -496,15 +508,20 @@ function buildClientFallbackPayload(params: {
       ? 'legacy'
       : 'workflows';
 
+  const hasMultipleFacturas = Boolean(params.factura && params.factura.includes(','));
+  const hasMultipleRemitos = Boolean(params.remito && params.remito.includes(','));
+  const facturaLabel = hasMultipleFacturas ? 'N° de Facturas' : 'N° de Factura';
+  const remitoLabel = hasMultipleRemitos ? 'N° de Remitos' : 'N° de Remito';
+
   const facts = [
     ...(params.empresa
       ? [{ name: 'Empresa', title: 'Empresa:', value: params.empresa }]
       : []),
     { name: 'Cliente', title: 'Cliente:', value: params.cliente || 'Cliente sin especificar' },
     { name: 'Vendedor', title: 'Vendedor:', value: params.vendedor || 'No especificado' },
-    { name: 'N° de Factura', title: 'N° de Factura:', value: params.factura || 'Sin factura' },
+    { name: facturaLabel, title: `${facturaLabel}:`, value: params.factura || 'Sin factura' },
     ...(params.remito && params.remito !== params.factura
-      ? [{ name: 'N° de Remito', title: 'N° de Remito:', value: params.remito }]
+      ? [{ name: remitoLabel, title: `${remitoLabel}:`, value: params.remito }]
       : []),
     ...(params.notSentReason
       ? [
@@ -793,8 +810,7 @@ export async function sendContactNotificationToTeams(
   const vendedor = extractVendedorFromContact(contact, teamsConfig.defaultVendedor);
   const factura = extractFacturaFromContact(contact);
   const fechaHora = formatTeamsTimestamp(sentDate);
-  const remito =
-    contact.pedido && contact.pedido !== 'Sin número' ? contact.pedido : undefined;
+  const remito = extractRemitoFromContact(contact);
 
   const result = await postToTeamsWebhook({
     webhookUrl: target.webhookUrl,

@@ -382,13 +382,16 @@ function buildWorkflowsPayload(input: {
 }) {
   const facts: Array<{ title: string; value: string }> = [];
   if (input.empresa) facts.push({ title: 'Empresa:', value: input.empresa });
+  const facturaLabel = input.factura.includes(',') ? 'N° de Facturas' : 'N° de Factura';
+  const remitoLabel = input.remito && input.remito.includes(',') ? 'N° de Remitos' : 'N° de Remito';
+
   facts.push(
     { title: 'Cliente:', value: input.cliente },
     { title: 'Vendedor:', value: input.vendedor },
-    { title: 'N° de Factura:', value: input.factura }
+    { title: `${facturaLabel}:`, value: input.factura }
   );
   if (input.remito && input.remito !== input.factura) {
-    facts.push({ title: 'N° de Remito:', value: input.remito });
+    facts.push({ title: `${remitoLabel}:`, value: input.remito });
   }
   if (input.notSentReason) {
     facts.push({ title: 'Estado:', value: 'No enviado por WhatsApp' });
@@ -461,13 +464,16 @@ function buildLegacyMessageCardPayload(input: {
 }) {
   const facts: Array<{ name: string; value: string }> = [];
   if (input.empresa) facts.push({ name: 'Empresa', value: input.empresa });
+  const facturaLabel = input.factura.includes(',') ? 'N° de Facturas' : 'N° de Factura';
+  const remitoLabel = input.remito && input.remito.includes(',') ? 'N° de Remitos' : 'N° de Remito';
+
   facts.push(
     { name: 'Cliente', value: input.cliente },
     { name: 'Vendedor', value: input.vendedor },
-    { name: 'N° de Factura', value: input.factura }
+    { name: facturaLabel, value: input.factura }
   );
   if (input.remito && input.remito !== input.factura) {
-    facts.push({ name: 'N° de Remito', value: input.remito });
+    facts.push({ name: remitoLabel, value: input.remito });
   }
   if (input.notSentReason) {
     facts.push({ name: 'Estado', value: 'No enviado por WhatsApp' });
@@ -547,10 +553,10 @@ Deno.serve(async (req) => {
     const cleanData = {
       cliente: sanitizeField(body.cliente, 'Cliente sin especificar'),
       vendedor: sanitizeField(body.vendedor, 'No especificado'),
-      factura: sanitizeField(body.factura, 'Sin factura'),
+      factura: sanitizeField(body.factura, 'Sin factura', 1200),
       fechaHora: sanitizeField(body.fechaHora, new Date().toLocaleString('es-UY')),
       empresa: typeof body.empresa === 'string' ? sanitizeField(body.empresa, '') : undefined,
-      remito: typeof body.remito === 'string' ? sanitizeField(body.remito, '') : undefined,
+      remito: typeof body.remito === 'string' ? sanitizeField(body.remito, '', 1200) : undefined,
       notSentReason:
         typeof body.notSentReason === 'string'
           ? sanitizeField(body.notSentReason, '', 240)

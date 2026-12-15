@@ -26,7 +26,7 @@ import {
 import { getSampleContacts, SAMPLE_CSV_CONTENT } from './data/sampleContacts';
 import { DEFAULT_TEMPLATE } from './utils/messageFormatter';
 import { sanitizeAndFormatPhone } from './utils/phoneFormatter';
-import { detectEmpresaFromRemito } from './utils/empresaDetector';
+import { recomputeContactWithMapping } from './utils/csvParser';
 import {
   DEFAULT_TEAMS_CONFIG,
   loadProtectedTeamsConfig,
@@ -262,6 +262,11 @@ export default function App() {
           ...(rawDashboardPrefs && typeof rawDashboardPrefs === 'object'
             ? rawDashboardPrefs
             : {}),
+          sellerScope:
+            typeof rawDashboardPrefs?.sellerScope === 'string' &&
+            rawDashboardPrefs.sellerScope.trim()
+              ? rawDashboardPrefs.sellerScope
+              : 'all',
           visibleMetrics:
             Array.isArray(rawDashboardPrefs?.visibleMetrics) &&
             rawDashboardPrefs.visibleMetrics.length > 0
@@ -545,41 +550,82 @@ export default function App() {
       };
     }
 
-    // Caso 2: MODO AÑADIR (Acumular planillas sin borrar lo anterior)
+    // Caso 2: MODO AÑADIR (Acumular planillas sin borrar lo anterior ni fusionar entre archivos)
     let addedCount = 0;
     let duplicateCount = 0;
 
-    // Conjunto de claves para evitar órdenes duplicadas exactas
-    const existingOrderKeys = new Set<string>();
-    const existingPhoneNameKeys = new Set<string>();
+    const normalizeText = (val: string) =>
+      val
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+    const extractDocTokens = (c: Contact): string[] => {
+      const tokens = new Set<string>();
+      const pushTokens = (raw?: string) => {
+        if (!raw) return;
+        for (const part of raw.split(',')) {
+          const cleanPart = part.trim().toLowerCase();
+          if (cleanPart) tokens.add(cleanPart);
+        }
+      };
+      if (c.remitos && c.remitos.length > 0) {
+        c.remitos.forEach((r) => pushTokens(r));
+      } else {
+        pushTokens(c.pedido);
+      }
+      if (c.facturas && c.facturas.length > 0) {
+        c.facturas.forEach((f) => pushTokens(f));
+      }
+      return Array.from(tokens);
+    };
+
+    const existingDocKeys = new Set<string>();
+    const existingPhoneNameEmpresaKeys = new Set<string>();
 
     for (const c of contacts) {
-      const cleanP = (c.pedido || '').trim().toLowerCase();
       const cleanPh = (c.telefonoFormateado || c.telefono || '').replace(/\D/g, '');
-      const cleanN = (c.nombre || '').trim().toLowerCase();
+      const cleanN = normalizeText(c.nombre || '');
+      const cleanEmp = normalizeText(c.empresa || '');
+      const docs = extractDocTokens(c);
 
-      if (cleanP && cleanPh) {
-        existingOrderKeys.add(`${cleanP}|${cleanPh}`);
-      }
-      if (cleanPh && cleanN) {
-        existingPhoneNameKeys.add(`${cleanPh}|${cleanN}`);
+      if (docs.length > 0 && cleanPh) {
+        for (const doc of docs) {
+          existingDocKeys.add(`${doc}|${cleanPh}|${cleanEmp}`);
+        }
+      } else if (cleanPh && cleanN) {
+        existingPhoneNameEmpresaKeys.add(`${cleanPh}|${cleanN}|${cleanEmp}`);
       }
     }
 
     const uniqueNew: Contact[] = [];
     for (const nc of newContacts) {
-      const cleanP = (nc.pedido || '').trim().toLowerCase();
       const cleanPh = (nc.telefonoFormateado || nc.telefono || '').replace(/\D/g, '');
-      const cleanN = (nc.nombre || '').trim().toLowerCase();
+      const cleanN = normalizeText(nc.nombre || '');
+      const cleanEmp = normalizeText(nc.empresa || '');
+      const ncDocs = extractDocTokens(nc);
 
-      const isDupByOrder = cleanP && cleanPh && existingOrderKeys.has(`${cleanP}|${cleanPh}`);
-      const isDupByPhoneName = cleanPh && cleanN && existingPhoneNameKeys.has(`${cleanPh}|${cleanN}`);
+      const isDupByDocs =
+        ncDocs.length > 0 &&
+        Boolean(cleanPh) &&
+        ncDocs.every((doc) => existingDocKeys.has(`${doc}|${cleanPh}|${cleanEmp}`));
+      const isDupByPhoneNameEmpresa =
+        ncDocs.length === 0 &&
+        Boolean(cleanPh && cleanN) &&
+        existingPhoneNameEmpresaKeys.has(`${cleanPh}|${cleanN}|${cleanEmp}`);
 
-      if (isDupByOrder || isDupByPhoneName) {
+      if (isDupByDocs || isDupByPhoneNameEmpresa) {
         duplicateCount++;
       } else {
-        if (cleanP && cleanPh) existingOrderKeys.add(`${cleanP}|${cleanPh}`);
-        if (cleanPh && cleanN) existingPhoneNameKeys.add(`${cleanPh}|${cleanN}`);
+        if (ncDocs.length > 0 && cleanPh) {
+          for (const doc of ncDocs) {
+            existingDocKeys.add(`${doc}|${cleanPh}|${cleanEmp}`);
+          }
+        } else if (cleanPh && cleanN) {
+          existingPhoneNameEmpresaKeys.add(`${cleanPh}|${cleanN}|${cleanEmp}`);
+        }
         uniqueNew.push(nc);
         addedCount++;
       }
@@ -605,36 +651,9 @@ export default function App() {
     setCurrentMapping(newMapping);
 
     setContacts((prev) =>
-      prev.map((c) => {
-        if (!c.datosExtra) return c;
-        const newNombre =
-          newMapping.nombreCol && c.datosExtra[newMapping.nombreCol] !== undefined
-            ? c.datosExtra[newMapping.nombreCol]
-            : c.nombre;
-        const newTel =
-          newMapping.telefonoCol && c.datosExtra[newMapping.telefonoCol] !== undefined
-            ? c.datosExtra[newMapping.telefonoCol]
-            : c.telefono;
-        const newPed =
-          newMapping.pedidoCol && c.datosExtra[newMapping.pedidoCol] !== undefined
-            ? c.datosExtra[newMapping.pedidoCol]
-            : c.pedido;
-
-        const phoneRes = sanitizeAndFormatPhone(newTel, templateConfig.defaultCountryCode);
-        const empRes = detectEmpresaFromRemito(newPed, c.datosExtra);
-
-        return {
-          ...c,
-          nombre: String(newNombre).trim(),
-          telefono: String(newTel).trim(),
-          telefonoFormateado: phoneRes.formatted,
-          telefonoValido: phoneRes.isValid,
-          telefonoError: phoneRes.error,
-          pedido: String(newPed).trim(),
-          empresa: empRes.empresa || c.empresa,
-          empresaPrefix: empRes.matchedPrefix || c.empresaPrefix,
-        };
-      })
+      prev.map((c) =>
+        recomputeContactWithMapping(c, newMapping, templateConfig.defaultCountryCode)
+      )
     );
   };
 
@@ -1053,6 +1072,7 @@ export default function App() {
           onAddNonDeliveryReason={handleAddNonDeliveryReason}
           onRemoveNonDeliveryReason={handleRemoveNonDeliveryReason}
           onMarkNotSent={handleMarkNotSent}
+          columnMapping={currentMapping}
         />
       </main>
 
@@ -1067,6 +1087,7 @@ export default function App() {
         onClose={() => setIsAddContactOpen(false)}
         onAddContact={handleAddContact}
         defaultCountryCode={templateConfig.defaultCountryCode}
+        columnMapping={currentMapping}
       />
 
       <SupabaseSetupModal
